@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class BookingCreateRequest(BaseModel):
@@ -8,6 +8,13 @@ class BookingCreateRequest(BaseModel):
     user_id: int = Field(gt=0)
     session_id: int = Field(gt=0)
     quantity: int = Field(default=1, ge=1, le=20)
+
+    @field_validator("request_id")
+    @classmethod
+    def validate_request_id(cls, value: str) -> str:
+        if value != value.strip():
+            raise ValueError("幂等键不得为纯空白或含首尾空白")
+        return value
 
 
 class OrderResponse(BaseModel):

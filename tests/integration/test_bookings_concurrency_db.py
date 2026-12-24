@@ -10,6 +10,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, func, select, text
 
+from app.core.config import Settings
 from app.db.models import BookingOrder, ScenicSpot, TicketSession, UserSessionQuota
 from app.main import create_app
 
@@ -20,16 +21,17 @@ pytestmark = [
 
 
 @pytest.mark.parametrize(
-    ("users", "stock", "limit", "replay", "expected", "error"),
+    ("users", "stock", "limit", "key_mode", "expected", "error"),
     [
-        (range(1, 101), 20, 1, False, {201: 20, 409: 80}, "OUT_OF_STOCK"),
-        ([1] * 10, 20, 2, False, {201: 2, 409: 8}, "LIMIT_EXCEEDED"),
-        ([1] * 10, 20, 10, True, {201: 1, 200: 9}, None),
+        (range(1, 101), 20, 1, "unique", {201: 20, 409: 80}, "OUT_OF_STOCK"),
+        ([1] * 10, 20, 2, "unique", {201: 2, 409: 8}, "LIMIT_EXCEEDED"),
+        ([1] * 10, 20, 10, "replay", {201: 1, 200: 9}, None),
+        ([1, 1], 20, 2, "case", {201: 2}, None),
     ],
-    ids=["stock", "quota", "idempotency"],
+    ids=["stock", "quota", "idempotency", "request-id-case-sensitive"],
 )
-async def test_concurrent_bookings(users, stock, limit, replay, expected, error):
-    app = create_app()
+async def test_concurrent_bookings(users, stock, limit, key_mode, expected, error):
+    app = create_app(Settings(order_sweep_enabled=False))
     async with app.router.lifespan_context(app):
         gateway = app.state.db_gateway
         assert gateway is not None, "请配置测试库 DATABASE_URL"
@@ -58,14 +60,20 @@ async def test_concurrent_bookings(users, stock, limit, replay, expected, error)
 
         try:
             key = uuid4().hex
+            if key_mode == "case":
+                keys = [f"Req-Case-{key}", f"req-case-{key}"]
+            elif key_mode == "replay":
+                keys = [key] * len(users)
+            else:
+                keys = [uuid4().hex for _ in users]
             payloads = [
                 {
-                    "request_id": key if replay else uuid4().hex,
+                    "request_id": request_id,
                     "user_id": user_id,
                     "session_id": session_id,
                     "quantity": 1,
                 }
-                for user_id in users
+                for user_id, request_id in zip(users, keys, strict=True)
             ]
             transport = ASGITransport(app=app, raise_app_exceptions=False)
             async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -76,7 +84,9 @@ async def test_concurrent_bookings(users, stock, limit, replay, expected, error)
                 for response in responses:
                     if response.status_code == 409:
                         assert response.json()["code"] == error
-                if replay:
+                if key_mode == "case":
+                    assert len({r.json()["order_no"] for r in responses}) == 2
+                if key_mode == "replay":
                     numbers = {r.json()["order_no"] for r in responses}
                     assert len(numbers) == 1
                     conflict = await client.post(
@@ -106,7 +116,7 @@ async def test_concurrent_bookings(users, stock, limit, replay, expected, error)
                 assert sum(booked.values()) == sold
                 if len(set(users)) == 1:
                     assert booked == {1: expected[201]}
-                if replay:
+                if key_mode == "replay":
                     order = await db.scalar(
                         select(BookingOrder).where(BookingOrder.session_id == session_id)
                     )

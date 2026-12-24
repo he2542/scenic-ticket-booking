@@ -104,6 +104,13 @@ def test_order_not_found(client):
     assert response.json() == {"code": "ORDER_NOT_FOUND", "message": "订单不存在"}
 
 
+@pytest.mark.parametrize("request_id", ["   ", "\t\n", " req-1", "req-1 ", " req-1 "])
+def test_invalid_request_id(client, request_id):
+    response = client.post("/api/v1/bookings", json={**PAYLOAD, "request_id": request_id})
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
 @pytest.mark.parametrize("quantity", [0, -1, 21])
 def test_invalid_quantity(client, quantity):
     response = client.post("/api/v1/bookings", json={**PAYLOAD, "quantity": quantity})

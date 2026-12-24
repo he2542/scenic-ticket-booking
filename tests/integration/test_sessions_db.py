@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, text, update
 from sqlalchemy.exc import DBAPIError
 
+from app.core.config import Settings
 from app.db.models import ScenicSpot, TicketSession
 from app.main import create_app
 
@@ -19,7 +20,7 @@ pytestmark = [
 
 
 async def test_sessions_db():
-    app = create_app()
+    app = create_app(Settings(order_sweep_enabled=False))
     async with app.router.lifespan_context(app):
         gateway = app.state.db_gateway
         assert gateway is not None, "请配置测试库 DATABASE_URL"

@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import DATETIME_MS, Base
@@ -36,6 +37,9 @@ class TicketSession(Base):
     __table_args__ = (
         UniqueConstraint("spot_id", "session_date", "time_slot", name="uk_ticket_session_slot"),
         CheckConstraint("available_stock >= 0", name="ck_ticket_session_available_stock"),
+        CheckConstraint(
+            "available_stock <= total_stock", name="ck_ticket_session_available_le_total"
+        ),
         CheckConstraint("total_stock >= 0", name="ck_ticket_session_total_stock"),
         CheckConstraint("per_user_limit >= 1", name="ck_ticket_session_per_user_limit"),
     )
@@ -61,13 +65,20 @@ class BookingOrder(Base):
     __table_args__ = (
         UniqueConstraint("order_no", name="uk_booking_order_order_no"),
         UniqueConstraint("request_id", name="uk_booking_order_request_id"),
+        CheckConstraint("quantity > 0", name="ck_booking_order_quantity_positive"),
+        CheckConstraint("amount_cents >= 0", name="ck_booking_order_amount_non_negative"),
+        CheckConstraint("status IN (0, 1, 2, 3)", name="ck_booking_order_status_valid"),
         Index("idx_booking_order_user_id", "user_id"),
         Index("idx_booking_order_status_expire", "status", "expire_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    order_no: Mapped[str] = mapped_column(String(32))
-    request_id: Mapped[str] = mapped_column(String(64))
+    order_no: Mapped[str] = mapped_column(
+        String(32).with_variant(mysql.VARCHAR(32, collation="utf8mb4_0900_bin"), "mysql")
+    )
+    request_id: Mapped[str] = mapped_column(
+        String(64).with_variant(mysql.VARCHAR(64, collation="utf8mb4_0900_bin"), "mysql")
+    )
     user_id: Mapped[int] = mapped_column(BigInteger)
     spot_id: Mapped[int] = mapped_column(BigInteger)
     session_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("ticket_session.id"))

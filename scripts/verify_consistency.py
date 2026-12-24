@@ -38,11 +38,21 @@ async def main() -> int:
                 OrderStatus(status).name: {"count": count, "qty": int(qty)}
                 for status, count, qty in rows
             }
-            quota = UserSessionQuota.booked_qty
-            sums = await conn.execute(
-                select(func.sum(quota), func.max(quota)).where(UserSessionQuota.session_id == sid)
+            active_rows = await conn.execute(
+                select(BookingOrder.user_id, func.sum(BookingOrder.quantity))
+                .where(
+                    BookingOrder.session_id == sid,
+                    BookingOrder.status.in_([OrderStatus.PENDING_PAY, OrderStatus.PAID]),
+                )
+                .group_by(BookingOrder.user_id)
             )
-            booked, maximum = (int(value or 0) for value in sums.one())
+            active_by_user = {uid: int(qty) for uid, qty in active_rows}
+            quota_rows = await conn.execute(
+                select(UserSessionQuota.user_id, UserSessionQuota.booked_qty).where(
+                    UserSessionQuota.session_id == sid
+                )
+            )
+            quota_by_user = dict(quota_rows.all())
     finally:
         await db.dispose()
 
@@ -51,11 +61,23 @@ async def main() -> int:
     paid = orders.get("PAID", {}).get("qty", 0)
     active = pending + paid
     total, available = slot.total_stock, slot.available_stock
+    booked = sum(quota_by_user.values())
+    maximum = max(quota_by_user.values(), default=0)
+    user_quota_mismatch_count = 0
+    user_over_limit_count = 0
+    for uid in active_by_user.keys() | quota_by_user.keys():
+        qty = active_by_user.get(uid, 0)
+        if qty != quota_by_user.get(uid, 0):
+            user_quota_mismatch_count += 1
+        if qty > slot.per_user_limit:
+            user_over_limit_count += 1
     checks = {
         "available_stock >= 0": available >= 0,
         "total_stock == available_stock + active_qty": total == available + active,
         "active_qty == sum_booked_qty": active == booked,
         "max_booked_qty <= per_user_limit": maximum <= slot.per_user_limit,
+        "user_quota_mismatch_count == 0": user_quota_mismatch_count == 0,
+        "user_over_limit_count == 0": user_over_limit_count == 0,
     }
     if args.expect_no_pending:
         checks["pending_qty == 0"] = pending == 0
@@ -73,6 +95,8 @@ async def main() -> int:
         "active_qty": active,
         "sum_booked_qty": booked,
         "max_booked_qty": maximum,
+        "user_quota_mismatch_count": user_quota_mismatch_count,
+        "user_over_limit_count": user_over_limit_count,
         "ok": not failures,
         "failures": failures,
     }

@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 async def _sweep_orders(repo: BookingRepository, settings: Settings) -> None:
     while True:
         try:
-            await close_expired_orders(repo, limit=settings.order_sweep_batch_size)
+            closed = await close_expired_orders(repo, limit=settings.order_sweep_batch_size)
+            if closed >= settings.order_sweep_batch_size:
+                await asyncio.sleep(0)
+                continue
         except Exception:
             logger.exception("超时关单失败，下轮重试")
         await asyncio.sleep(settings.order_sweep_interval_seconds)

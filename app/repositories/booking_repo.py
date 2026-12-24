@@ -1,3 +1,4 @@
+import logging
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -12,6 +13,8 @@ from app.core.exceptions import AppError
 from app.core.order_status import OrderStatus
 from app.db.models import BookingOrder, TicketSession, UserSessionQuota
 from app.repositories.database import DatabaseGateway
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,10 @@ async def _release(db: AsyncSession, session_id: int, user_id: int, quantity: in
     # 更新订单后依次回补库存和额度，任一步失败都回滚整笔事务。
     stock = await db.execute(
         update(TicketSession)
-        .where(TicketSession.id == session_id)
+        .where(
+            TicketSession.id == session_id,
+            TicketSession.available_stock + quantity <= TicketSession.total_stock,
+        )
         .values(available_stock=TicketSession.available_stock + quantity)
     )
     if stock.rowcount != 1:
@@ -162,8 +168,9 @@ class BookingRepository:
                     raise AppError(409, "LIMIT_EXCEEDED", "超出单人限购数量")
 
                 await _reserve(db, user_id, session_id, quantity, ticket.per_user_limit)
+                order_now = _order_time()
                 order = BookingOrderRecord(
-                    order_no=f"BK{now:%Y%m%d%H%M%S}{uuid4().hex[:10].upper()}",
+                    order_no=f"BK{order_now:%Y%m%d%H%M%S}{uuid4().hex[:10].upper()}",
                     request_id=request_id,
                     user_id=user_id,
                     spot_id=ticket.spot_id,
@@ -171,10 +178,10 @@ class BookingRepository:
                     quantity=quantity,
                     amount_cents=ticket.price_cents * quantity,
                     status=int(OrderStatus.PENDING_PAY),
-                    expire_at=now + timedelta(seconds=expire_seconds),
+                    expire_at=order_now + timedelta(seconds=expire_seconds),
                     paid_at=None,
                     closed_at=None,
-                    created_at=now,
+                    created_at=order_now,
                 )
                 await db.execute(insert(BookingOrder).values(**asdict(order)))
                 return order, True
@@ -256,15 +263,19 @@ class BookingRepository:
 
         closed = 0
         for order in candidates:
-            async with self.gateway.session() as db, db.begin():
-                changed = await db.execute(
-                    update(BookingOrder)
-                    .where(BookingOrder.id == order.id, *expired)
-                    .values(status=OrderStatus.CLOSED_TIMEOUT, closed_at=now)
-                )
-                if changed.rowcount != 1:
-                    continue
-                await _release(db, order.session_id, order.user_id, order.quantity)
+            try:
+                async with self.gateway.session() as db, db.begin():
+                    changed = await db.execute(
+                        update(BookingOrder)
+                        .where(BookingOrder.id == order.id, *expired)
+                        .values(status=OrderStatus.CLOSED_TIMEOUT, closed_at=now)
+                    )
+                    if changed.rowcount != 1:
+                        continue
+                    await _release(db, order.session_id, order.user_id, order.quantity)
+            except Exception:
+                logger.exception("单笔超时关单失败，跳过继续处理: order_id=%s", order.id)
+                continue
             closed += 1
         return closed
 

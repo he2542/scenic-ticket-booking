@@ -6,8 +6,10 @@ const baseUrl = __ENV.BASE_URL || 'http://127.0.0.1:8000';
 const sessionId = Number(__ENV.SESSION_ID || 1);
 const offset = Number(__ENV.USER_OFFSET || 100000);
 const created = new Counter('booking_created_201');
+const replayed = new Counter('booking_replayed_200');
 const accepted = new Counter('booking_accepted_202');
-const soldOut = new Counter('booking_sold_out_409');
+const outOfStock = new Counter('booking_out_of_stock_409');
+const limitExceeded = new Counter('booking_limit_exceeded_409');
 const unexpected = new Counter('booking_unexpected_error');
 
 http.setResponseCallback(http.expectedStatuses(200, 201, 202, 409));
@@ -28,12 +30,11 @@ export function setup() {
   return __ENV.RUN_TAG || String(Date.now());
 }
 
-function isBusinessConflict(res) {
+function conflictCode(res) {
   try {
-    const code = res.json().code;
-    return code === 'OUT_OF_STOCK' || code === 'LIMIT_EXCEEDED';
+    return res.json().code;
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
@@ -51,9 +52,14 @@ export default function (runTag) {
 
   // 200 返回已有订单，202 仅表示受理。
   if (res.status === 201) created.add(1);
+  else if (res.status === 200) replayed.add(1);
   else if (res.status === 202) accepted.add(1);
-  else if (res.status === 409 && isBusinessConflict(res)) soldOut.add(1);
-  else if (res.status !== 200) unexpected.add(1);
+  else if (res.status === 409) {
+    const code = conflictCode(res);
+    if (code === 'OUT_OF_STOCK') outOfStock.add(1);
+    else if (code === 'LIMIT_EXCEEDED') limitExceeded.add(1);
+    else unexpected.add(1);
+  } else unexpected.add(1);
 }
 
 export function handleSummary(data) {
@@ -68,8 +74,10 @@ export function handleSummary(data) {
     avg: latency.avg,
     error_rate: metrics.http_req_failed.values.rate,
     booking_created_201: metrics.booking_created_201?.values.count || 0,
+    booking_replayed_200: metrics.booking_replayed_200?.values.count || 0,
     booking_accepted_202: metrics.booking_accepted_202?.values.count || 0,
-    booking_sold_out_409: metrics.booking_sold_out_409?.values.count || 0,
+    booking_out_of_stock_409: metrics.booking_out_of_stock_409?.values.count || 0,
+    booking_limit_exceeded_409: metrics.booking_limit_exceeded_409?.values.count || 0,
     booking_unexpected_error: metrics.booking_unexpected_error?.values.count || 0,
   };
   const json = JSON.stringify(result, null, 2) + '\n';
