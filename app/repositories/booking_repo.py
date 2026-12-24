@@ -2,7 +2,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -83,6 +83,42 @@ async def _reserve(
         raise AppError(409, "LIMIT_EXCEEDED", "超出单人限购数量")
 
 
+def _order_time(now: datetime | None = None) -> datetime:
+    now = now or datetime.now(UTC)
+    if now.tzinfo is not None:
+        now = now.astimezone(UTC).replace(tzinfo=None)
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
+async def _require_order(db: AsyncSession, order_no: str) -> BookingOrderRecord:
+    order = await _find_order(db, BookingOrder.order_no == order_no)
+    if order is None:
+        raise AppError(404, "ORDER_NOT_FOUND", "订单不存在")
+    return order
+
+
+async def _release(db: AsyncSession, session_id: int, user_id: int, quantity: int) -> None:
+    # 更新订单后依次回补库存和额度，任一步失败都回滚整笔事务。
+    stock = await db.execute(
+        update(TicketSession)
+        .where(TicketSession.id == session_id)
+        .values(available_stock=TicketSession.available_stock + quantity)
+    )
+    if stock.rowcount != 1:
+        raise AppError(500, "INTERNAL_ERROR", "场次库存回补失败")
+    quota = await db.execute(
+        update(UserSessionQuota)
+        .where(
+            UserSessionQuota.user_id == user_id,
+            UserSessionQuota.session_id == session_id,
+            UserSessionQuota.booked_qty >= quantity,
+        )
+        .values(booked_qty=UserSessionQuota.booked_qty - quantity)
+    )
+    if quota.rowcount != 1:
+        raise AppError(500, "INTERNAL_ERROR", "限购额度回补失败")
+
+
 class BookingRepository:
     def __init__(self, gateway: DatabaseGateway):
         self.gateway = gateway
@@ -119,8 +155,7 @@ class BookingRepository:
                     raise AppError(404, "SESSION_NOT_FOUND", "预约场次不存在")
                 if ticket.status != 1:
                     raise AppError(409, "SESSION_NOT_ON_SALE", "该场次暂未开售")
-                now = datetime.now(UTC).replace(tzinfo=None)
-                now = now.replace(microsecond=now.microsecond // 1000 * 1000)
+                now = _order_time()
                 if not ticket.sale_start_at <= now <= ticket.sale_end_at:
                     raise AppError(409, "SALE_NOT_ACTIVE", "不在售卖时间窗口内")
                 if quantity > ticket.per_user_limit:
@@ -159,3 +194,93 @@ class BookingRepository:
             if existing is None:
                 raise
             return _replay(existing, user_id, session_id, quantity)
+
+    async def pay_order(self, order_no: str, now: datetime | None = None) -> BookingOrderRecord:
+        now = _order_time(now)
+        async with self.gateway.session() as db, db.begin():
+            result = await db.execute(
+                update(BookingOrder)
+                .where(
+                    BookingOrder.order_no == order_no,
+                    BookingOrder.status == OrderStatus.PENDING_PAY,
+                    BookingOrder.expire_at > now,
+                )
+                .values(status=OrderStatus.PAID, paid_at=now)
+            )
+            order = await _require_order(db, order_no)
+            if result.rowcount == 1 or order.status == OrderStatus.PAID:
+                return order
+            if order.status == OrderStatus.CLOSED_TIMEOUT or (
+                order.status == OrderStatus.PENDING_PAY and order.expire_at <= now
+            ):
+                raise AppError(409, "ORDER_EXPIRED", "订单已过期")
+            raise AppError(409, "INVALID_ORDER_STATE", "当前订单状态不允许支付")
+
+    async def cancel_order(self, order_no: str, now: datetime | None = None) -> BookingOrderRecord:
+        now = _order_time(now)
+        async with self.gateway.session() as db, db.begin():
+            result = await db.execute(
+                update(BookingOrder)
+                .where(
+                    BookingOrder.order_no == order_no,
+                    BookingOrder.status == OrderStatus.PENDING_PAY,
+                )
+                .values(status=OrderStatus.CANCELLED, closed_at=now)
+            )
+            order = await _require_order(db, order_no)
+            if result.rowcount == 1:
+                await _release(db, order.session_id, order.user_id, order.quantity)
+            elif order.status != OrderStatus.CANCELLED:
+                raise AppError(409, "INVALID_ORDER_STATE", "当前订单状态不允许取消")
+            return order
+
+    async def close_expired_orders(self, limit: int = 100, now: datetime | None = None) -> int:
+        now = _order_time(now)
+        expired = (
+            BookingOrder.status == OrderStatus.PENDING_PAY,
+            BookingOrder.expire_at <= now,
+        )
+        async with self.gateway.session() as db:
+            result = await db.execute(
+                select(
+                    BookingOrder.id,
+                    BookingOrder.session_id,
+                    BookingOrder.user_id,
+                    BookingOrder.quantity,
+                )
+                .where(*expired)
+                .order_by(BookingOrder.expire_at.asc(), BookingOrder.id.asc())
+                .limit(limit)
+            )
+            candidates = result.all()
+
+        closed = 0
+        for order in candidates:
+            async with self.gateway.session() as db, db.begin():
+                changed = await db.execute(
+                    update(BookingOrder)
+                    .where(BookingOrder.id == order.id, *expired)
+                    .values(status=OrderStatus.CLOSED_TIMEOUT, closed_at=now)
+                )
+                if changed.rowcount != 1:
+                    continue
+                await _release(db, order.session_id, order.user_id, order.quantity)
+            closed += 1
+        return closed
+
+    async def list_orders_offset(
+        self, user_id: int, status: int | None, page: int, page_size: int
+    ) -> tuple[list[BookingOrderRecord], int]:
+        filters = [BookingOrder.user_id == user_id]
+        if status is not None:
+            filters.append(BookingOrder.status == status)
+        async with self.gateway.session() as db:
+            total = await db.scalar(select(func.count()).select_from(BookingOrder).where(*filters))
+            result = await db.execute(
+                select(*_ORDER_COLUMNS)
+                .where(*filters)
+                .order_by(BookingOrder.id.desc())
+                .limit(page_size)
+                .offset((page - 1) * page_size)
+            )
+            return [BookingOrderRecord(**row) for row in result.mappings()], total

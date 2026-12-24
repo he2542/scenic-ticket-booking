@@ -1,5 +1,7 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -15,6 +17,18 @@ from app.routes.bookings import router as bookings_router
 from app.routes.health import router as health_router
 from app.routes.sessions import router as sessions_router
 from app.schemas.common import ErrorResponse
+from app.services.booking_service import close_expired_orders
+
+logger = logging.getLogger(__name__)
+
+
+async def _sweep_orders(repo: BookingRepository, settings: Settings) -> None:
+    while True:
+        try:
+            await close_expired_orders(repo, limit=settings.order_sweep_batch_size)
+        except Exception:
+            logger.exception("超时关单失败，下轮重试")
+        await asyncio.sleep(settings.order_sweep_interval_seconds)
 
 
 def error_response(
@@ -35,9 +49,16 @@ def create_app(
         app.state.db_gateway = gateway
         app.state.booking_repo = BookingRepository(gateway) if gateway else None
         app.state.session_repo = SessionRepository(gateway) if gateway is not None else None
+        sweep_task = None
         try:
+            if settings.order_sweep_enabled and app.state.booking_repo is not None:
+                sweep_task = asyncio.create_task(_sweep_orders(app.state.booking_repo, settings))
             yield
         finally:
+            if sweep_task is not None:
+                sweep_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sweep_task
             if gateway is not None:
                 await gateway.dispose()
 

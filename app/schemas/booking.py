@@ -23,3 +23,10 @@ class OrderResponse(BaseModel):
     paid_at: datetime | None
     closed_at: datetime | None
     created_at: datetime
+
+
+class OrderListResponse(BaseModel):
+    items: list[OrderResponse]
+    total: int
+    page: int
+    page_size: int

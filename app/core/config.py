@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     app_port: int = 8000
     log_level: str = "INFO"
     order_expire_seconds: int = 300
+    order_sweep_enabled: bool = False
+    order_sweep_interval_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    order_sweep_batch_size: int = Field(default=100, ge=1)
     database_url: str | None = Field(default=None, repr=False)
     db_pool_size: int = Field(default=20, ge=1)
     db_max_overflow: int = Field(default=20, ge=0)

@@ -10,3 +10,10 @@ class OrderStatus(IntEnum):
 
 def order_status_name(code: int) -> str:
     return OrderStatus(code).name
+
+
+def parse_order_status(name: str) -> OrderStatus:
+    try:
+        return OrderStatus[name]
+    except KeyError as exc:
+        raise ValueError("订单状态无效") from exc

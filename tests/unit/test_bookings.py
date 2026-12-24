@@ -1,4 +1,6 @@
+from dataclasses import replace
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -105,5 +107,62 @@ def test_order_not_found(client):
 @pytest.mark.parametrize("quantity", [0, -1, 21])
 def test_invalid_quantity(client, quantity):
     response = client.post("/api/v1/bookings", json={**PAYLOAD, "quantity": quantity})
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("action", "code", "status", "field"),
+    [("pay", 1, "PAID", "paid_at"), ("cancel", 3, "CANCELLED", "closed_at")],
+)
+def test_order_action(client, action, code, status, field):
+    original = client.post("/api/v1/bookings", json=PAYLOAD).json()
+    repo = client.app.state.booking_repo
+    when = repo.order.created_at + timedelta(seconds=1)
+    method = AsyncMock(return_value=replace(repo.order, status=code, **{field: when}))
+    setattr(repo, f"{action}_order", method)
+    response = client.post(f"/api/v1/orders/BK001/{action}")
+    assert response.status_code == 200
+    assert response.json() == {**original, "status": status, field: when.isoformat()}
+    method.assert_awaited_once_with("BK001")
+
+
+@pytest.mark.parametrize(
+    ("action", "code", "message"),
+    [
+        ("pay", "ORDER_EXPIRED", "订单已过期"),
+        ("pay", "INVALID_ORDER_STATE", "当前订单状态不允许支付"),
+        ("cancel", "INVALID_ORDER_STATE", "当前订单状态不允许取消"),
+    ],
+)
+def test_order_action_conflict(client, action, code, message):
+    method = AsyncMock(side_effect=AppError(409, code, message))
+    setattr(client.app.state.booking_repo, f"{action}_order", method)
+    response = client.post(f"/api/v1/orders/BK001/{action}")
+    assert response.status_code == 409
+    assert response.json() == {"code": code, "message": message}
+
+
+def test_order_pages(client):
+    original = client.post("/api/v1/bookings", json=PAYLOAD).json()
+    repo = client.app.state.booking_repo
+    repo.list_orders_offset = AsyncMock(return_value=([repo.order], 3))
+    response = client.get("/api/v1/orders?user_id=8&status=PENDING_PAY&page=2&page_size=2")
+    assert response.status_code == 200
+    assert response.json() == {"items": [original], "total": 3, "page": 2, "page_size": 2}
+    repo.list_orders_offset.assert_awaited_once_with(8, 0, 2, 2)
+    repo.list_orders_offset.reset_mock()
+    repo.list_orders_offset.return_value = ([], 0)
+    response = client.get("/api/v1/orders?user_id=9")
+    assert response.json() == {"items": [], "total": 0, "page": 1, "page_size": 20}
+    repo.list_orders_offset.assert_awaited_once_with(9, None, 1, 20)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"status": "UNKNOWN"}, {"user_id": 0}, {"page": 0}, {"page_size": 0}, {"page_size": 101}],
+)
+def test_invalid_order_query(client, params):
+    response = client.get("/api/v1/orders", params={"user_id": 8, **params})
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
