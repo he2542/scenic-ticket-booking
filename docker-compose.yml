@@ -1,0 +1,31 @@
+services:
+  mysql:
+    image: mysql:8.4.0
+    ports:
+      - "127.0.0.1:3307:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=300
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-scenic_ticket}
+      MYSQL_USER: ${MYSQL_USER:-ticket_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
+    cpus: "2.0"
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["v2"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    cpus: "1.0"
+    mem_limit: 512m
