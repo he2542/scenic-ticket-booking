@@ -8,8 +8,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
+from app.repositories.booking_repo import BookingRepository
 from app.repositories.database import DatabaseGateway, create_database_gateway
 from app.repositories.session_repo import SessionRepository
+from app.routes.bookings import router as bookings_router
 from app.routes.health import router as health_router
 from app.routes.sessions import router as sessions_router
 from app.schemas.common import ErrorResponse
@@ -31,6 +33,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         gateway = db_gateway if db_gateway is not None else create_database_gateway(settings)
         app.state.db_gateway = gateway
+        app.state.booking_repo = BookingRepository(gateway) if gateway else None
         app.state.session_repo = SessionRepository(gateway) if gateway is not None else None
         try:
             yield
@@ -59,6 +62,7 @@ def create_app(
 
     app.include_router(health_router)
     app.include_router(sessions_router)
+    app.include_router(bookings_router)
     return app
 
 
