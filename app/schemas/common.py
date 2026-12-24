@@ -10,3 +10,4 @@ class HealthResponse(BaseModel):
     status: str
     service: str
     env: str
+    database: str = "unknown"

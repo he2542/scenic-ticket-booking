@@ -2,10 +2,18 @@
 name = "scenic-ticket-booking"
 version = "0.1.0"
 requires-python = ">=3.11,<3.13"
-dependencies = ["fastapi", "uvicorn[standard]", "pydantic-settings"]
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic-settings",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiomysql",
+    "cryptography",
+    "alembic",
+]
 
 [dependency-groups]
-dev = ["pytest", "httpx", "ruff"]
+dev = ["pytest", "pytest-asyncio", "httpx", "ruff"]
 
 [tool.ruff]
 target-version = "py312"

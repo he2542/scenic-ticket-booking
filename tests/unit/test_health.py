@@ -1,17 +1,48 @@
+from unittest.mock import create_autospec
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.main import create_app
+from app.repositories.database import DatabaseGateway
 
 
 def test_health():
     settings = Settings(app_name="test-service", app_env="test")
-    client = TestClient(create_app(settings))
-    response = client.get("/health")
+    gateway = create_autospec(DatabaseGateway, instance=True)
+    gateway.ping.return_value = True
+    with TestClient(create_app(settings, gateway)) as client:
+        response = client.get("/health")
 
+    gateway.ping.assert_awaited_once()
+    gateway.dispose.assert_awaited_once()
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "test-service", "env": "test"}
+    assert response.json() == {
+        "status": "ok",
+        "service": "test-service",
+        "env": "test",
+        "database": "ok",
+    }
+
+
+@pytest.mark.parametrize("result", [False, ConnectionError("连接失败")])
+def test_database_unavailable(result):
+    gateway = create_autospec(DatabaseGateway, instance=True)
+    gateway.ping.side_effect = [result]
+    with TestClient(create_app(db_gateway=gateway)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"code": "DB_UNAVAILABLE", "message": "数据库连接不可用"}
+
+
+def test_database_not_configured():
+    with TestClient(create_app(Settings(database_url=None))) as client:
+        response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["database"] == "not_configured"
 
 
 def test_not_found():

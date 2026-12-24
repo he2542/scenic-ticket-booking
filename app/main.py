@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -5,7 +8,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
-from app.routes.health import router
+from app.repositories.database import DatabaseGateway, create_database_gateway
+from app.repositories.session_repo import SessionRepository
+from app.routes.health import router as health_router
+from app.routes.sessions import router as sessions_router
 from app.schemas.common import ErrorResponse
 
 
@@ -16,9 +22,23 @@ def error_response(
     return JSONResponse(status_code=status, content=body.model_dump(), headers=headers)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, db_gateway: DatabaseGateway | None = None
+) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title=settings.app_name)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        gateway = db_gateway if db_gateway is not None else create_database_gateway(settings)
+        app.state.db_gateway = gateway
+        app.state.session_repo = SessionRepository(gateway) if gateway is not None else None
+        try:
+            yield
+        finally:
+            if gateway is not None:
+                await gateway.dispose()
+
+    app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
 
     @app.exception_handler(AppError)
@@ -37,7 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
         return error_response(500, "INTERNAL_ERROR", "服务器内部错误")
 
-    app.include_router(router)
+    app.include_router(health_router)
+    app.include_router(sessions_router)
     return app
 
 

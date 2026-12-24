@@ -8,4 +8,5 @@ router = APIRouter()
 
 @router.get("/health", tags=["系统"], summary="健康检查")
 async def health(request: Request) -> HealthResponse:
-    return get_health_status(request.app.state.settings)
+    state = request.app.state
+    return await get_health_status(state.settings, state.db_gateway)
