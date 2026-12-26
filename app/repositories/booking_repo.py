@@ -227,9 +227,9 @@ class BookingRepository:
                     return existing, False
 
                 limit = await db.scalar(
-                    select(TicketSession.per_user_limit)
-                    .where(TicketSession.id == message.session_id)
-                    .with_for_update()
+                    select(TicketSession.per_user_limit).where(
+                        TicketSession.id == message.session_id
+                    )
                 )
                 if limit is None:
                     raise AppError(404, "SESSION_NOT_FOUND", "预约场次不存在")

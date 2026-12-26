@@ -79,6 +79,7 @@ def create_app(
                     settings.booking_stream_key,
                     settings.booking_dlq_stream_key,
                     settings.booking_stream_group,
+                    claim_idle_ms=settings.booking_stream_claim_idle_ms,
                 )
                 app.state.stock_lua_repo = stock
                 app.state.booking_stream_repo = stream

@@ -41,6 +41,7 @@ async def main() -> None:
         stream = BookingStreamRepository(
             redis, settings.booking_stream_key, settings.booking_dlq_stream_key,
             settings.booking_stream_group,
+            claim_idle_ms=settings.booking_stream_claim_idle_ms,
         )
         worker = BookingConsumerService(
             BookingRepository(db), stream, settings.booking_stream_max_retries

@@ -6,7 +6,7 @@ from app.repositories.cache_gateway import CacheGateway
 from app.repositories.session_repo import TicketSessionRecord
 
 RESERVE_STOCK_LUA = """
-local meta, quota, idem = unpack(KEYS)
+local meta, quota, idem, stream = unpack(KEYS)
 local uid, sid, qty, now, order, ttl = unpack(ARGV)
 local old = redis.call('GET', idem)
 if old then
@@ -30,7 +30,8 @@ end
 if tonumber(now) < tonumber(start_ms) or tonumber(now) > tonumber(end_ms) then
     return {'SALE_NOT_ACTIVE', ''}
 end
-local booked = tonumber(redis.call('HGET', quota, uid) or '0')
+local previous = redis.call('HGET', quota, uid)
+local booked = tonumber(previous or '0')
 local n = tonumber(qty)
 if booked + n > tonumber(limit) then
     return {'LIMIT_EXCEEDED', ''}
@@ -38,9 +39,32 @@ end
 if tonumber(avail) < n then
     return {'OUT_OF_STOCK', ''}
 end
+local amount
+if stream then
+    amount = tostring(tonumber(price) * n)
+end
 local remaining = redis.call('HINCRBY', meta, 'available_stock', -n)
 redis.call('HINCRBY', quota, uid, n)
 redis.call('SET', idem, table.concat({order, uid, sid, qty}, '|'), 'EX', ttl)
+if stream then
+    local req_id, created_at, expire_at = ARGV[7], ARGV[8], ARGV[9]
+    local stream_id = redis.pcall('XADD', stream, '*',
+        'order_no', order, 'request_id', req_id, 'user_id', uid, 'spot_id', spot,
+        'session_id', sid, 'quantity', qty, 'amount_cents', amount,
+        'expire_at', expire_at, 'created_at', created_at, 'attempt', '0')
+    -- 脚本报错不会自动回滚，入队失败时在其他请求可见前恢复预扣。
+    if type(stream_id) == 'table' and stream_id.err then
+        redis.call('DEL', idem)
+        redis.call('HSET', meta, 'available_stock', avail)
+        if previous then
+            redis.call('HSET', quota, uid, previous)
+        else
+            redis.call('HDEL', quota, uid)
+        end
+        return stream_id
+    end
+    return {'OK', order, tostring(remaining), spot, price, stream_id}
+end
 return {'OK', order, tostring(remaining), spot, price}
 """
 
@@ -94,6 +118,7 @@ class LuaReserveResult:
     available_stock: int | None = None
     spot_id: int | None = None
     price_cents: int | None = None
+    stream_entry_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +133,12 @@ def _milliseconds(value: datetime) -> int:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return round(value.timestamp() * 1000)
+
+
+def _utc_iso(value: datetime) -> str:
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC).replace(tzinfo=None)
+    return value.isoformat(timespec="milliseconds")
 
 
 def _validate(order_no: str, quantity: int, ttl: int) -> None:
@@ -170,13 +201,29 @@ class StockLuaRepository:
         now_ms: int,
         order_no: str,
         idem_ttl_seconds: int = 86400,
+        *,
+        stream_key: str | None = None,
+        created_at: datetime | None = None,
+        expire_at: datetime | None = None,
     ) -> LuaReserveResult:
         _validate(order_no, quantity, idem_ttl_seconds)
+        keys = [*self._stock_keys(session_id), self._idem_key(request_id)]
+        extra = []
+        if stream_key is not None:
+            if not stream_key:
+                raise ValueError("消息队列键名不能为空")
+            if created_at is None or expire_at is None:
+                raise ValueError("入队时必须提供创建时间和过期时间")
+            keys.append(stream_key)
+            extra = [request_id, _utc_iso(created_at), _utc_iso(expire_at)]
         code, order, *details = await self.cache.eval(
-            RESERVE_STOCK_LUA, 3, *self._stock_keys(session_id), self._idem_key(request_id),
-            user_id, session_id, quantity, now_ms, order_no, idem_ttl_seconds,
+            RESERVE_STOCK_LUA, len(keys), *keys,
+            user_id, session_id, quantity, now_ms, order_no, idem_ttl_seconds, *extra,
         )
-        return LuaReserveResult(code, order, *map(int, details))
+        return LuaReserveResult(
+            code, order, *map(int, details[:3]),
+            stream_entry_id=str(details[3]) if len(details) > 3 else None,
+        )
 
     async def release_atomic(
         self,

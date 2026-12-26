@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated
@@ -43,12 +44,14 @@ def _fields(message: BookingStreamMessage) -> dict[str, str]:
 
 class BookingStreamRepository:
     def __init__(
-        self, cache_gateway: CacheGateway, stream_key: str, dlq_key: str, group_name: str
+        self, cache_gateway: CacheGateway, stream_key: str, dlq_key: str, group_name: str,
+        claim_idle_ms: int = 30000,
     ):
         self.cache = cache_gateway
         self.stream_key = stream_key
         self.dlq_key = dlq_key
         self.group_name = group_name
+        self.claim_idle_ms = claim_idle_ms
 
     async def ensure_group(self) -> None:
         await self.cache.xgroup_create(self.stream_key, self.group_name)
@@ -59,24 +62,41 @@ class BookingStreamRepository:
     async def read_batch(
         self, consumer_name: str, count: int = 50, block_ms: int | None = 200
     ) -> list[StreamEntry]:
-        # 同名消费者重启后先恢复上次尚未确认的消息。
+        # 优先恢复自己的待确认消息，再接管超时消息，最后读取新消息。
+        rows = await self.cache.xreadgroup(
+            self.group_name, consumer_name, {self.stream_key: "0"}, count=count, block=None,
+        )
+        entries = await self._parse_entries(item for _, batch in rows for item in batch)
+        if entries:
+            return entries
+
+        claimed = await self.cache.xautoclaim(
+            self.stream_key, self.group_name, consumer_name, self.claim_idle_ms,
+            start_id="0-0", count=count,
+        )
+        entries = await self._parse_entries(claimed)
+        if entries:
+            return entries
+
+        rows = await self.cache.xreadgroup(
+            self.group_name, consumer_name, {self.stream_key: ">"}, count=count, block=block_ms,
+        )
+        return await self._parse_entries(item for _, batch in rows for item in batch)
+
+    async def _parse_entries(
+        self, batch: Iterable[tuple[str, dict[str, str] | None]]
+    ) -> list[StreamEntry]:
         entries = []
-        for cursor in ("0", ">"):
-            rows = await self.cache.xreadgroup(
-                self.group_name, consumer_name, {self.stream_key: cursor},
-                count=count, block=block_ms if cursor == ">" else None,
-            )
-            for _, batch in rows:
-                for entry_id, fields in batch:
-                    try:
-                        message = _codec.validate_python(fields)
-                    except ValidationError as exc:
-                        # 无法反序列化的消息保留原文，避免阻塞后续订单。
-                        await self._dead_letter(entry_id, fields or {}, str(exc))
-                        continue
-                    entries.append(StreamEntry(entry_id, message))
-            if entries:
-                break
+        for entry_id, fields in batch:
+            if fields is None:
+                await self.ack(entry_id)
+                continue
+            try:
+                message = _codec.validate_python(fields)
+            except ValidationError as exc:
+                await self._dead_letter(entry_id, fields, str(exc))
+                continue
+            entries.append(StreamEntry(entry_id, message))
         return entries
 
     async def ack(self, entry_id: str) -> None:
