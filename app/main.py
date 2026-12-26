@@ -11,16 +11,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.repositories.booking_repo import BookingRepository
+from app.repositories.booking_stream_repo import BookingStreamRepository
 from app.repositories.cache_gateway import CacheGateway, create_cache_gateway
 from app.repositories.database import DatabaseGateway, create_database_gateway
 from app.repositories.session_cache_repo import SessionCacheRepository
 from app.repositories.session_repo import SessionRepository
+from app.repositories.stock_lua_repo import StockLuaRepository
 from app.routes.bookings import router as bookings_router
+from app.routes.bookings_v2 import router as bookings_v2_router
 from app.routes.health import router as health_router
 from app.routes.sessions import router as sessions_router
 from app.routes.sessions_v2 import router as sessions_v2_router
 from app.schemas.common import ErrorResponse
 from app.services.booking_service import close_expired_orders
+from app.services.booking_v2_service import BookingV2Service
 from app.services.session_cache_service import SessionCacheService
 
 logger = logging.getLogger(__name__)
@@ -65,6 +69,22 @@ def create_app(
                 cache = create_cache_gateway(settings)
             app.state.cache_gateway = cache
             cache_repo = SessionCacheRepository(cache) if cache is not None else None
+            app.state.stock_lua_repo = None
+            app.state.booking_stream_repo = None
+            app.state.booking_v2_service = None
+            if cache is not None:
+                stock = StockLuaRepository(cache)
+                stream = BookingStreamRepository(
+                    cache,
+                    settings.booking_stream_key,
+                    settings.booking_dlq_stream_key,
+                    settings.booking_stream_group,
+                )
+                app.state.stock_lua_repo = stock
+                app.state.booking_stream_repo = stream
+                app.state.booking_v2_service = BookingV2Service(
+                    app.state.session_repo, stock, stream, cache_repo, settings
+                )
             app.state.session_cache_service = SessionCacheService(
                 app.state.session_repo, cache_repo, settings
             )
@@ -106,6 +126,7 @@ def create_app(
     app.include_router(sessions_router)
     app.include_router(bookings_router)
     app.include_router(sessions_v2_router)
+    app.include_router(bookings_v2_router)
     return app
 
 

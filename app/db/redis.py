@@ -1,6 +1,7 @@
 from typing import Any
 
 from redis.asyncio import BlockingConnectionPool, Redis
+from redis.exceptions import ResponseError
 
 from app.core.config import Settings
 
@@ -39,6 +40,42 @@ class RedisManager:
     async def delete(self, *keys: str) -> None:
         if keys:
             await self.client.delete(*keys)
+
+    async def xadd(self, name: str, fields: dict[str, str]) -> str:
+        return await self.client.xadd(name, fields)
+
+    async def xgroup_create(
+        self, name: str, groupname: str, id: str = "0", mkstream: bool = True
+    ) -> None:
+        try:
+            await self.client.xgroup_create(name, groupname, id=id, mkstream=mkstream)
+        except ResponseError as exc:
+            if not str(exc).startswith("BUSYGROUP"):
+                raise
+
+    async def xreadgroup(
+        self, groupname: str, consumername: str, streams: dict[str, str],
+        count: int = 50, block: int | None = None,
+    ) -> list:
+        rows = await self.client.xreadgroup(
+            groupname, consumername, streams, count=count, block=block
+        )
+        # RESP3 将每个流的消息列表再包一层。
+        if isinstance(rows, dict):
+            return [(key, batch) for key, batches in rows.items() for batch in batches]
+        return rows or []
+
+    async def xack(self, name: str, groupname: str, *ids: str) -> int:
+        return await self.client.xack(name, groupname, *ids)
+
+    async def xlen(self, name: str) -> int:
+        return await self.client.xlen(name)
+
+    async def xpending(self, name: str, groupname: str) -> dict:
+        return await self.client.xpending(name, groupname)
+
+    async def xrange(self, name: str, count: int | None = None) -> list:
+        return await self.client.xrange(name, count=count)
 
     async def aclose(self) -> None:
         await self.client.aclose()
