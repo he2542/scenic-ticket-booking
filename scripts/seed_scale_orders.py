@@ -102,7 +102,7 @@ def order_values(seq, draw, spot_id, sessions):
 def seed(db, cur, args):
     spot_id = find_spot(cur, args.spot_code)
     if spot_id is not None and (args.reset or args.cleanup):
-        cur.execute("DELETE FROM booking_order WHERE spot_id = %s", (spot_id,))
+        deleted = cur.execute("DELETE FROM booking_order WHERE spot_id = %s", (spot_id,))
         cur.execute(
             "DELETE q FROM user_session_quota q JOIN ticket_session s ON s.id = q.session_id "
             "WHERE s.spot_id = %s",
@@ -111,6 +111,11 @@ def seed(db, cur, args):
         if args.cleanup:
             cur.execute("DELETE FROM ticket_session WHERE spot_id = %s", (spot_id,))
             cur.execute("DELETE FROM scenic_spot WHERE id = %s", (spot_id,))
+        db.commit()
+        # 批量删除大表后会留下大量 InnoDB delete-mark 墓碑页，影响后续低量级统计信息与扫描。
+        if deleted >= 10000:
+            cur.execute("OPTIMIZE TABLE booking_order")
+            cur.fetchall()
     if args.cleanup:
         db.commit()
         return None, None, 0, 0

@@ -1,0 +1,213 @@
+{
+  "stage": "after-100k",
+  "runs": 15,
+  "warmup": 2,
+  "spot_code": "SPOT_SCALE_BENCH",
+  "spot_id": 52,
+  "hot_session_id": 76,
+  "hot_user_id": 900001,
+  "total_scale_orders": 100000,
+  "hot_user_paid_count": 2707,
+  "hot_user_all_count": 4915,
+  "deep_offset": 2145,
+  "cursor_id": 1123241,
+  "all_offset": 3912,
+  "all_cursor_id": 1122483,
+  "offset_cursor_exact_match": true,
+  "queries": {
+    "q1_user_status_offset": {
+      "sql": "SELECT id, order_no, request_id, user_id, spot_id, session_id, quantity, amount_cents, status, expire_at, paid_at, closed_at, created_at FROM booking_order WHERE user_id = %s AND status = 1 ORDER BY id DESC LIMIT 20 OFFSET %s",
+      "params": [
+        900001,
+        2145
+      ],
+      "explain": [
+        {
+          "table": "booking_order",
+          "type": "ref",
+          "possible_keys": "idx_booking_order_user_id,idx_booking_order_status_expire,idx_booking_order_user_status_id",
+          "key": "idx_booking_order_user_status_id",
+          "key_len": "10",
+          "rows": 2707,
+          "filtered": 100.0,
+          "Extra": "Backward index scan"
+        }
+      ],
+      "explain_analyze": "-> Limit/Offset: 20/2145 row(s)  (cost=919 rows=20) (actual time=3.62..3.62 rows=20 loops=1)\n    -> Index lookup on booking_order using idx_booking_order_user_status_id (user_id=900001, status=1) (reverse)  (cost=919 rows=2707) (actual time=0.15..3.58 rows=2165 loops=1)\n",
+      "rows_returned": 20,
+      "p50_ms": 4.339899998740293,
+      "p95_ms": 4.625500001566252,
+      "avg_ms": 4.247939999428733,
+      "min_ms": 3.4081000012520235,
+      "max_ms": 4.625500001566252,
+      "ids": [
+        1123219,
+        1123211,
+        1123088,
+        1123046,
+        1123000,
+        1122975,
+        1122799,
+        1122791,
+        1122787,
+        1122687,
+        1122677,
+        1122676,
+        1122670,
+        1122665,
+        1122658,
+        1122632,
+        1122577,
+        1122552,
+        1122546,
+        1122527
+      ]
+    },
+    "q2_user_status_cursor": {
+      "sql": "SELECT id, order_no, request_id, user_id, spot_id, session_id, quantity, amount_cents, status, expire_at, paid_at, closed_at, created_at FROM booking_order WHERE user_id = %s AND status = 1 AND id < %s ORDER BY id DESC LIMIT 20",
+      "params": [
+        900001,
+        1123241
+      ],
+      "explain": [
+        {
+          "table": "booking_order",
+          "type": "range",
+          "possible_keys": "PRIMARY,idx_booking_order_user_id,idx_booking_order_status_expire,idx_booking_order_user_status_id",
+          "key": "idx_booking_order_user_status_id",
+          "key_len": "18",
+          "rows": 562,
+          "filtered": 100.0,
+          "Extra": "Using index condition; Backward index scan"
+        }
+      ],
+      "explain_analyze": "-> Limit: 20 row(s)  (cost=253 rows=20) (actual time=0.246..0.249 rows=20 loops=1)\n    -> Index range scan on booking_order using idx_booking_order_user_status_id over (user_id = 900001 AND status = 1 AND id < 1123241) (reverse), with index condition: ((booking_order.`status` = 1) and (booking_order.user_id = 900001) and (booking_order.id < 1123241))  (cost=253 rows=562) (actual time=0.245..0.247 rows=20 loops=1)\n",
+      "rows_returned": 20,
+      "p50_ms": 0.6293999977060594,
+      "p95_ms": 1.057800000126008,
+      "avg_ms": 0.6706466667916781,
+      "min_ms": 0.5829000001540408,
+      "max_ms": 1.057800000126008,
+      "ids": [
+        1123219,
+        1123211,
+        1123088,
+        1123046,
+        1123000,
+        1122975,
+        1122799,
+        1122791,
+        1122787,
+        1122687,
+        1122677,
+        1122676,
+        1122670,
+        1122665,
+        1122658,
+        1122632,
+        1122577,
+        1122552,
+        1122546,
+        1122527
+      ]
+    },
+    "q3_user_status_count": {
+      "sql": "SELECT COUNT(*) FROM booking_order WHERE user_id = %s AND status = 1",
+      "params": [
+        900001
+      ],
+      "explain": [
+        {
+          "table": "booking_order",
+          "type": "ref",
+          "possible_keys": "idx_booking_order_user_id,idx_booking_order_status_expire,idx_booking_order_user_status_id",
+          "key": "idx_booking_order_user_status_id",
+          "key_len": "10",
+          "rows": 2707,
+          "filtered": 100.0,
+          "Extra": "Using index"
+        }
+      ],
+      "explain_analyze": "-> Aggregate: count(0)  (cost=544 rows=1) (actual time=0.395..0.395 rows=1 loops=1)\n    -> Covering index lookup on booking_order using idx_booking_order_user_status_id (user_id=900001, status=1)  (cost=273 rows=2707) (actual time=0.0152..0.338 rows=2707 loops=1)\n",
+      "rows_returned": 1,
+      "p50_ms": 0.5189000003156252,
+      "p95_ms": 0.8273999992525205,
+      "avg_ms": 0.5519666662924768,
+      "min_ms": 0.5113000006531365,
+      "max_ms": 0.8273999992525205
+    },
+    "q4_session_reconcile_agg": {
+      "sql": "SELECT status, COUNT(*), SUM(quantity) FROM booking_order WHERE session_id = %s GROUP BY status",
+      "params": [
+        76
+      ],
+      "explain": [
+        {
+          "table": "booking_order",
+          "type": "ref",
+          "possible_keys": "idx_booking_order_status_expire,idx_booking_order_user_status_id,idx_booking_order_session_status_qty",
+          "key": "idx_booking_order_session_status_qty",
+          "key_len": "8",
+          "rows": 49640,
+          "filtered": 100.0,
+          "Extra": "Using index"
+        }
+      ],
+      "explain_analyze": "-> Group aggregate: count(0), sum(booking_order.quantity)  (cost=9962 rows=3) (actual time=0.411..9.59 rows=4 loops=1)\n    -> Covering index lookup on booking_order using idx_booking_order_session_status_qty (session_id=76)  (cost=4998 rows=49640) (actual time=0.0213..7.7 rows=39972 loops=1)\n",
+      "rows_returned": 4,
+      "p50_ms": 8.635599999252008,
+      "p95_ms": 10.371399999712594,
+      "avg_ms": 8.876079999511907,
+      "min_ms": 7.876699997723335,
+      "max_ms": 10.371399999712594
+    },
+    "q5_user_all_cursor": {
+      "sql": "SELECT id, order_no, request_id, user_id, spot_id, session_id, quantity, amount_cents, status, expire_at, paid_at, closed_at, created_at FROM booking_order WHERE user_id = %s AND id < %s ORDER BY id DESC LIMIT 20",
+      "params": [
+        900001,
+        1122483
+      ],
+      "explain": [
+        {
+          "table": "booking_order",
+          "type": "index_merge",
+          "possible_keys": "PRIMARY,idx_booking_order_user_id,idx_booking_order_user_status_id",
+          "key": "idx_booking_order_user_id,PRIMARY",
+          "key_len": "16,8",
+          "rows": 397,
+          "filtered": 99.88,
+          "Extra": "Using intersect(idx_booking_order_user_id,PRIMARY); Using where; Using filesort"
+        }
+      ],
+      "explain_analyze": "-> Limit: 20 row(s)  (cost=184 rows=20) (actual time=2.8..2.81 rows=20 loops=1)\n    -> Sort: booking_order.id DESC, limit input to 20 row(s) per chunk  (cost=184 rows=397) (actual time=2.8..2.8 rows=20 loops=1)\n        -> Filter: ((booking_order.user_id = 900001) and (booking_order.id < 1122483))  (cost=184 rows=397) (actual time=0.0489..2.58 rows=1003 loops=1)\n            -> Intersect rows sorted by row ID  (cost=184 rows=397) (actual time=0.0469..2.47 rows=1003 loops=1)\n                -> Index range scan on booking_order using idx_booking_order_user_id over (user_id = 900001 AND id < 1122483)  (cost=736e-6..0.738 rows=1003) (actual time=0.0368..0.369 rows=1003 loops=1)\n",
+      "rows_returned": 20,
+      "p50_ms": 2.4327000028279144,
+      "p95_ms": 3.23470000148518,
+      "avg_ms": 2.5499133337386106,
+      "min_ms": 2.0239999976183753,
+      "max_ms": 3.23470000148518,
+      "ids": [
+        1122460,
+        1122448,
+        1122425,
+        1122413,
+        1122411,
+        1122379,
+        1122354,
+        1122310,
+        1122283,
+        1122244,
+        1122199,
+        1122194,
+        1122172,
+        1122146,
+        1122140,
+        1122139,
+        1122137,
+        1122126,
+        1122104,
+        1122076
+      ]
+    }
+  }
+}
