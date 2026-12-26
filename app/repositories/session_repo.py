@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from sqlalchemy import select
 
-from app.db.models import ScenicSpot, TicketSession
+from app.db.models import ScenicSpot, TicketSession, UserSessionQuota
 from app.repositories.database import DatabaseGateway
 
 
@@ -28,6 +28,14 @@ class TicketSessionRecord:
 class SessionRepository:
     def __init__(self, gateway: DatabaseGateway):
         self.gateway = gateway
+
+    async def get_session_quotas(self, session_id: int) -> dict[int, int]:
+        stmt = select(UserSessionQuota.user_id, UserSessionQuota.booked_qty).where(
+            UserSessionQuota.session_id == session_id,
+            UserSessionQuota.booked_qty > 0,
+        )
+        async with self.gateway.session() as session:
+            return {uid: qty for uid, qty in await session.execute(stmt)}
 
     async def get_session_with_spot(self, session_id: int) -> TicketSessionRecord | None:
         stmt = (

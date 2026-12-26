@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=20, ge=0)
     db_echo: bool = False
     redis_url: str | None = Field(default=None, repr=False)
+    booking_idem_ttl_seconds: int = Field(default=86400, ge=60)
     session_cache_mode: Literal["cache_aside", "null_cache", "singleflight", "local_hot"] = (
         "local_hot"
     )

@@ -1,9 +1,15 @@
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.core.config import Settings
 
 
 class CacheGateway(Protocol):
+    async def eval(self, script: str, numkeys: int, *keys_and_args: str | int) -> Any: ...
+
+    async def hset(self, key: str, mapping: dict[str, str | int]) -> int: ...
+
+    async def hgetall(self, key: str) -> dict[str, str]: ...
+
     async def ping(self) -> bool: ...
 
     async def get(self, key: str) -> str | None: ...
