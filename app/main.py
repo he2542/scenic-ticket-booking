@@ -11,13 +11,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.repositories.booking_repo import BookingRepository
+from app.repositories.cache_gateway import CacheGateway, create_cache_gateway
 from app.repositories.database import DatabaseGateway, create_database_gateway
+from app.repositories.session_cache_repo import SessionCacheRepository
 from app.repositories.session_repo import SessionRepository
 from app.routes.bookings import router as bookings_router
 from app.routes.health import router as health_router
 from app.routes.sessions import router as sessions_router
+from app.routes.sessions_v2 import router as sessions_v2_router
 from app.schemas.common import ErrorResponse
 from app.services.booking_service import close_expired_orders
+from app.services.session_cache_service import SessionCacheService
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +46,9 @@ def error_response(
 
 
 def create_app(
-    settings: Settings | None = None, db_gateway: DatabaseGateway | None = None
+    settings: Settings | None = None,
+    db_gateway: DatabaseGateway | None = None,
+    cache_gateway: CacheGateway | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -53,7 +59,15 @@ def create_app(
         app.state.booking_repo = BookingRepository(gateway) if gateway else None
         app.state.session_repo = SessionRepository(gateway) if gateway is not None else None
         sweep_task = None
+        cache = cache_gateway
         try:
+            if cache is None:
+                cache = create_cache_gateway(settings)
+            app.state.cache_gateway = cache
+            cache_repo = SessionCacheRepository(cache) if cache is not None else None
+            app.state.session_cache_service = SessionCacheService(
+                app.state.session_repo, cache_repo, settings
+            )
             if settings.order_sweep_enabled and app.state.booking_repo is not None:
                 sweep_task = asyncio.create_task(_sweep_orders(app.state.booking_repo, settings))
             yield
@@ -62,8 +76,12 @@ def create_app(
                 sweep_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await sweep_task
-            if gateway is not None:
-                await gateway.dispose()
+            try:
+                if cache is not None:
+                    await cache.aclose()
+            finally:
+                if gateway is not None:
+                    await gateway.dispose()
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
@@ -87,6 +105,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(bookings_router)
+    app.include_router(sessions_v2_router)
     return app
 
 

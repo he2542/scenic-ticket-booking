@@ -8,6 +8,7 @@ dependencies = [
     "pydantic-settings",
     "sqlalchemy[asyncio]>=2.0",
     "aiomysql",
+    "redis>=5.0",
     "cryptography",
     "alembic",
 ]
