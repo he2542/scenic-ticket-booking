@@ -140,6 +140,8 @@ def main():
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(output + "\n", encoding="utf-8")
     print(output)
+    if not report["offset_cursor_exact_match"]:
+        raise SystemExit("OFFSET 与游标分页结果不一致")
 
 
 if __name__ == "__main__":
