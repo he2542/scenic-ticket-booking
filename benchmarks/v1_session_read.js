@@ -2,6 +2,7 @@ import { check } from 'k6';
 import http from 'k6/http';
 
 const baseUrl = __ENV.BASE_URL || 'http://127.0.0.1:8000';
+const pathPrefix = __ENV.PATH_PREFIX || '/api/v1';
 const sessionId = Number(__ENV.SESSION_ID || 1);
 
 export const options = {
@@ -11,7 +12,7 @@ export const options = {
 };
 
 export default function () {
-  const response = http.get(`${baseUrl}/api/v1/sessions/${sessionId}`);
+  const response = http.get(`${baseUrl}${pathPrefix}/sessions/${sessionId}`);
   check(response, {
     '场次查询成功且包含余票': (res) => {
       if (res.status !== 200) return false;

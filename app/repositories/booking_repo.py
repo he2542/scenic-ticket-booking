@@ -12,6 +12,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.exceptions import AppError
 from app.core.order_status import OrderStatus
 from app.db.models import BookingOrder, TicketSession, UserSessionQuota
+from app.repositories.booking_stream_repo import BookingStreamMessage
 from app.repositories.database import DatabaseGateway
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,20 @@ async def _release(db: AsyncSession, session_id: int, user_id: int, quantity: in
         raise AppError(500, "INTERNAL_ERROR", "限购额度回补失败")
 
 
+async def _find_async_order(
+    db: AsyncSession, message: BookingStreamMessage
+) -> BookingOrderRecord | None:
+    existing = await _find_order(db, BookingOrder.request_id == message.request_id)
+    if existing is None:
+        existing = await _find_order(db, BookingOrder.order_no == message.order_no)
+    if existing is not None:
+        keys = ("order_no", "request_id", "user_id", "session_id", "spot_id", "quantity",
+                "amount_cents")
+        if any(getattr(existing, key) != getattr(message, key) for key in keys):
+            raise AppError(409, "IDEMPOTENCY_CONFLICT", "幂等键对应请求参数不一致")
+    return existing
+
+
 class BookingRepository:
     def __init__(self, gateway: DatabaseGateway):
         self.gateway = gateway
@@ -201,6 +216,58 @@ class BookingRepository:
             if existing is None:
                 raise
             return _replay(existing, user_id, session_id, quantity)
+
+    async def persist_async_order(
+        self, message: BookingStreamMessage
+    ) -> tuple[BookingOrderRecord, bool]:
+        try:
+            async with self.gateway.session() as db, db.begin():
+                existing = await _find_async_order(db, message)
+                if existing is not None:
+                    return existing, False
+
+                limit = await db.scalar(
+                    select(TicketSession.per_user_limit).where(
+                        TicketSession.id == message.session_id
+                    )
+                )
+                if limit is None:
+                    raise AppError(404, "SESSION_NOT_FOUND", "预约场次不存在")
+                if message.quantity <= 0:
+                    raise ValueError("数量必须是正整数")
+                await _reserve(db, message.user_id, message.session_id, message.quantity, limit)
+                order = BookingOrderRecord(
+                    order_no=message.order_no,
+                    request_id=message.request_id,
+                    user_id=message.user_id,
+                    spot_id=message.spot_id,
+                    session_id=message.session_id,
+                    quantity=message.quantity,
+                    amount_cents=message.amount_cents,
+                    status=int(OrderStatus.PENDING_PAY),
+                    expire_at=_order_time(message.expire_at),
+                    created_at=_order_time(message.created_at),
+                    paid_at=None,
+                    closed_at=None,
+                )
+                await db.execute(insert(BookingOrder).values(**asdict(order)))
+                return order, True
+        except (IntegrityError, AppError) as exc:
+            if isinstance(exc, IntegrityError):
+                args = exc.orig.args
+                if not args or args[0] != 1062:
+                    raise
+                key = str(args[-1]).rsplit(" ", 1)[-1].split(".")[-1].strip("'`")
+                if key not in {"uk_booking_order_request_id", "uk_booking_order_order_no"}:
+                    raise
+            elif exc.code not in {"OUT_OF_STOCK", "LIMIT_EXCEEDED"}:
+                raise
+            # 并发原单可能刚好用尽库存或额度，回滚后重新读取已提交订单。
+            async with self.gateway.session() as db:
+                existing = await _find_async_order(db, message)
+                if existing is None:
+                    raise
+                return existing, False
 
     async def pay_order(self, order_no: str, now: datetime | None = None) -> BookingOrderRecord:
         now = _order_time(now)

@@ -1,0 +1,53 @@
+from typing import Any, Protocol
+
+from app.core.config import Settings
+
+
+class CacheGateway(Protocol):
+    async def eval(self, script: str, numkeys: int, *keys_and_args: str | int) -> Any: ...
+
+    async def hset(self, key: str, mapping: dict[str, str | int]) -> int: ...
+
+    async def hgetall(self, key: str) -> dict[str, str]: ...
+
+    async def ping(self) -> bool: ...
+
+    async def get(self, key: str) -> str | None: ...
+
+    async def set(self, key: str, value: str, ex: int) -> None: ...
+
+    async def delete(self, *keys: str) -> None: ...
+
+    async def xadd(self, name: str, fields: dict[str, str]) -> str: ...
+
+    async def xgroup_create(
+        self, name: str, groupname: str, id: str = "0", mkstream: bool = True
+    ) -> None: ...
+
+    async def xreadgroup(
+        self, groupname: str, consumername: str, streams: dict[str, str],
+        count: int = 50, block: int | None = None,
+    ) -> list: ...
+
+    async def xautoclaim(
+        self, name: str, groupname: str, consumername: str, min_idle_time: int,
+        start_id: str = "0-0", count: int = 50,
+    ) -> list[tuple[str, dict[str, str] | None]]: ...
+
+    async def xack(self, name: str, groupname: str, *ids: str) -> int: ...
+
+    async def xlen(self, name: str) -> int: ...
+
+    async def xpending(self, name: str, groupname: str) -> dict: ...
+
+    async def xrange(self, name: str, count: int | None = None) -> list: ...
+
+    async def aclose(self) -> None: ...
+
+
+def create_cache_gateway(settings: Settings) -> CacheGateway | None:
+    if not settings.redis_url:
+        return None
+    from app.db.redis import RedisManager
+
+    return RedisManager(settings)
