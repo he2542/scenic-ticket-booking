@@ -37,3 +37,10 @@ class OrderListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class OrderCursorListResponse(BaseModel):
+    items: list[OrderResponse]
+    limit: int
+    next_cursor_id: int | None
+    has_more: bool

@@ -177,6 +177,55 @@ async def test_pay_vs_timeout(booking):
     await _assert_balance(repo, sid, {uid: 2 if paid else 0})
 
 
+async def test_order_cursor_pagination(booking):
+    repo, sid, uid, http = booking
+    orders = []
+    for i in range(5):
+        orders.append(await _book(repo, sid, uid))
+        # 穿插其他用户订单，验证连续游标翻页严格按 user_id 隔离。
+        if i % 2 == 0:
+            other = await _book(repo, sid, uid + 1)
+            await repo.pay_order(other.order_no)
+    for order in orders[::2]:
+        await repo.pay_order(order.order_no)
+
+    empty = await http.get("/api/v1/orders/cursor", params={"user_id": uid + 999, "limit": 2})
+    assert empty.status_code == 200
+    assert empty.json() == {"items": [], "limit": 2, "next_cursor_id": None, "has_more": False}
+
+    async with repo.gateway.session() as db:
+        result = await db.execute(
+            select(BookingOrder.id, BookingOrder.order_no, BookingOrder.status)
+            .where(BookingOrder.user_id == uid)
+            .order_by(BookingOrder.id.desc())
+        )
+        rows = result.all()
+
+    for status, count in [(None, 5), (OrderStatus.PAID, 3), (OrderStatus.PENDING_PAY, 2)]:
+        expected = [row for row in rows if status is None or row.status == status]
+        assert len(expected) == count
+        params = {"user_id": uid, "limit": 2}
+        if status is not None:
+            params["status"] = status.name
+        seen = []
+        for start in range(0, count, 2):
+            response = await http.get("/api/v1/orders/cursor", params=params)
+            assert response.status_code == 200
+            body = response.json()
+            assert body["limit"] == 2
+            assert len(body["items"]) == min(2, count - start)
+            seen.extend(item["order_no"] for item in body["items"])
+            if start + 2 < count:
+                assert body["has_more"] is True
+                assert body["next_cursor_id"] == expected[start + 1].id
+                params["cursor_id"] = body["next_cursor_id"]
+            else:
+                assert body["has_more"] is False
+                assert body["next_cursor_id"] is None
+        assert len(set(seen)) == count
+        assert seen == [row.order_no for row in expected]
+
+
 async def test_order_pages_and_status(booking):
     repo, sid, uid, http = booking
     orders = [await _book(repo, sid, uid) for _ in range(5)]
