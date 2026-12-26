@@ -295,3 +295,24 @@ class BookingRepository:
                 .offset((page - 1) * page_size)
             )
             return [BookingOrderRecord(**row) for row in result.mappings()], total
+
+    async def list_orders_cursor(
+        self, user_id: int, status: int | None, cursor_id: int | None, limit: int
+    ) -> tuple[list[BookingOrderRecord], int | None, bool]:
+        filters = [BookingOrder.user_id == user_id]
+        if status is not None:
+            filters.append(BookingOrder.status == status)
+        if cursor_id is not None:
+            filters.append(BookingOrder.id < cursor_id)
+        async with self.gateway.session() as db:
+            result = await db.execute(
+                select(BookingOrder.id, *_ORDER_COLUMNS)
+                .where(*filters)
+                .order_by(BookingOrder.id.desc())
+                .limit(limit + 1)
+            )
+            rows = result.all()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        next_cursor_id = page[-1].id if has_more else None
+        return [BookingOrderRecord(*row[1:]) for row in page], next_cursor_id, has_more

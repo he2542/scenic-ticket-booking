@@ -4,7 +4,12 @@ from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.order_status import order_status_name, parse_order_status
 from app.repositories.booking_repo import BookingOrderRecord, BookingRepository
-from app.schemas.booking import BookingCreateRequest, OrderListResponse, OrderResponse
+from app.schemas.booking import (
+    BookingCreateRequest,
+    OrderCursorListResponse,
+    OrderListResponse,
+    OrderResponse,
+)
 
 
 def _require_repo(repo: BookingRepository | None) -> BookingRepository:
@@ -60,6 +65,28 @@ async def list_orders(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+async def list_orders_cursor(
+    repo: BookingRepository | None,
+    user_id: int,
+    status: str | None = None,
+    cursor_id: int | None = None,
+    limit: int = 20,
+) -> OrderCursorListResponse:
+    try:
+        code = int(parse_order_status(status)) if status is not None else None
+    except ValueError as exc:
+        raise AppError(422, "VALIDATION_ERROR", "订单状态无效") from exc
+    records, next_cursor_id, has_more = await _require_repo(repo).list_orders_cursor(
+        user_id, code, cursor_id, limit
+    )
+    return OrderCursorListResponse(
+        items=[_order_response(record) for record in records],
+        limit=limit,
+        next_cursor_id=next_cursor_id,
+        has_more=has_more,
     )
 
 

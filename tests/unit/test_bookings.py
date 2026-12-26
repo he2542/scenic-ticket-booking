@@ -150,6 +150,43 @@ def test_order_action_conflict(client, action, code, message):
     assert response.json() == {"code": code, "message": message}
 
 
+def test_order_cursor_pages(client):
+    original = client.post("/api/v1/bookings", json=PAYLOAD).json()
+    repo = client.app.state.booking_repo
+    newer = replace(repo.order, order_no="BK002", request_id="req-2")
+    repo.list_orders_cursor = AsyncMock(return_value=([newer], 42, True))
+    path = "/api/v1/orders/cursor?user_id=8&status=PENDING_PAY&limit=1"
+    first = client.get(path)
+    assert first.status_code == 200
+    assert first.json() == {
+        "items": [{**original, "order_no": "BK002", "request_id": "req-2"}],
+        "limit": 1,
+        "next_cursor_id": 42,
+        "has_more": True,
+    }
+    repo.list_orders_cursor.assert_awaited_once_with(8, 0, None, 1)
+    repo.list_orders_cursor.return_value = ([repo.order], None, False)
+    last = client.get(f"{path}&cursor_id=42")
+    assert last.status_code == 200
+    assert last.json() == {
+        "items": [original],
+        "limit": 1,
+        "next_cursor_id": None,
+        "has_more": False,
+    }
+    repo.list_orders_cursor.assert_awaited_with(8, 0, 42, 1)
+    detail = client.get("/api/v1/orders/BK001")
+    assert detail.status_code == 200
+    assert detail.json() == original
+
+
+@pytest.mark.parametrize("query", ["cursor_id=0", "limit=101", "status=UNKNOWN"])
+def test_invalid_order_cursor_query(client, query):
+    response = client.get(f"/api/v1/orders/cursor?user_id=8&{query}")
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
 def test_order_pages(client):
     original = client.post("/api/v1/bookings", json=PAYLOAD).json()
     repo = client.app.state.booking_repo

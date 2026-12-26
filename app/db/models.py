@@ -70,6 +70,8 @@ class BookingOrder(Base):
         CheckConstraint("status IN (0, 1, 2, 3)", name="ck_booking_order_status_valid"),
         Index("idx_booking_order_user_id", "user_id"),
         Index("idx_booking_order_status_expire", "status", "expire_at"),
+        Index("idx_booking_order_user_status_id", "user_id", "status", "id"),
+        Index("idx_booking_order_session_status_qty", "session_id", "status", "quantity"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

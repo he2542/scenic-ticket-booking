@@ -2,12 +2,18 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 
-from app.schemas.booking import BookingCreateRequest, OrderListResponse, OrderResponse
+from app.schemas.booking import (
+    BookingCreateRequest,
+    OrderCursorListResponse,
+    OrderListResponse,
+    OrderResponse,
+)
 from app.services.booking_service import (
     cancel_order,
     create_booking,
     get_order,
     list_orders,
+    list_orders_cursor,
     pay_order,
 )
 
@@ -28,6 +34,19 @@ async def book(
     if not created:
         response.status_code = 200
     return order
+
+
+@router.get("/orders/cursor", summary="按游标分页查询用户订单")
+async def read_orders_cursor(
+    request: Request,
+    user_id: Annotated[int, Query(gt=0)],
+    status: Literal["PENDING_PAY", "PAID", "CLOSED_TIMEOUT", "CANCELLED"] | None = None,
+    cursor_id: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> OrderCursorListResponse:
+    return await list_orders_cursor(
+        request.app.state.booking_repo, user_id, status, cursor_id, limit
+    )
 
 
 @router.get("/orders/{order_no}", summary="查询单笔订单")
