@@ -27,13 +27,23 @@ INSERT INTO booking_order
 VALUES """
 
 
-def connect():
-    raw = get_settings().database_url
+ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
+ALLOWED_ENVS = {"dev", "test", "bench"}
+
+
+def connect(allow_non_local: bool = False):
+    settings = get_settings()
+    raw = settings.database_url
     if not raw:
         raise ValueError("请配置 DATABASE_URL")
     url = make_url(raw)
     if url.get_backend_name() != "mysql" or not url.database:
         raise ValueError("DATABASE_URL 需指定 MySQL 数据库")
+    if not allow_non_local:
+        if (url.host or "").lower() not in ALLOWED_HOSTS:
+            raise ValueError("仅允许连接本机测试数据库，如需放开请显式传入 --allow-non-local")
+        if settings.app_env.lower() not in ALLOWED_ENVS:
+            raise ValueError("仅允许在 dev/test/bench 环境运行造数脚本")
     return pymysql.connect(**url.translate_connect_args(username="user"), charset="utf8mb4")
 
 
@@ -102,6 +112,13 @@ def order_values(seq, draw, spot_id, sessions):
 def seed(db, cur, args):
     spot_id = find_spot(cur, args.spot_code)
     if spot_id is not None and (args.reset or args.cleanup):
+        cur.execute(
+            "SELECT COUNT(*) FROM booking_order WHERE spot_id = %s "
+            "AND (order_no NOT LIKE 'SC%%' OR request_id NOT LIKE 'scale-req-%%')",
+            (spot_id,),
+        )
+        if cur.fetchone()[0] > 0:
+            raise ValueError("目标压测景区混有非造数脚本生成的订单，已中止删除")
         deleted = cur.execute("DELETE FROM booking_order WHERE spot_id = %s", (spot_id,))
         cur.execute(
             "DELETE q FROM user_session_quota q JOIN ticket_session s ON s.id = q.session_id "
@@ -112,8 +129,8 @@ def seed(db, cur, args):
             cur.execute("DELETE FROM ticket_session WHERE spot_id = %s", (spot_id,))
             cur.execute("DELETE FROM scenic_spot WHERE id = %s", (spot_id,))
         db.commit()
-        # 批量删除大表后会留下大量 InnoDB delete-mark 墓碑页，影响后续低量级统计信息与扫描。
-        if deleted >= 10000:
+        # 仅在显式指定 --optimize 时重建物理页，避免无意触发整表维护开销。
+        if args.optimize and deleted > 0:
             cur.execute("OPTIMIZE TABLE booking_order")
             cur.fetchall()
     if args.cleanup:
@@ -157,6 +174,10 @@ def main():
     parser.add_argument("--batch-size", type=int, default=5000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--spot-code", default=SPOT_CODE)
+    parser.add_argument(
+        "--optimize", action="store_true", help="清理后执行 OPTIMIZE TABLE 回收删除页"
+    )
+    parser.add_argument("--allow-non-local", action="store_true", help="允许连接非本机测试库")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reset", action="store_true")
     mode.add_argument("--cleanup", action="store_true")
@@ -164,7 +185,7 @@ def main():
     if args.target_rows < 0 or args.batch_size < 1:
         parser.error("目标行数不能为负，批大小必须为正")
     start = time.perf_counter()
-    with connect() as db, db.cursor() as cur:
+    with connect(allow_non_local=args.allow_non_local) as db, db.cursor() as cur:
         spot, hot, total, inserted = seed(db, cur, args)
     print(
         json.dumps(

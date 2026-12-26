@@ -179,9 +179,19 @@ async def test_pay_vs_timeout(booking):
 
 async def test_order_cursor_pagination(booking):
     repo, sid, uid, http = booking
-    orders = [await _book(repo, sid, uid) for _ in range(5)]
+    orders = []
+    for i in range(5):
+        orders.append(await _book(repo, sid, uid))
+        # 穿插其他用户订单，验证连续游标翻页严格按 user_id 隔离。
+        if i % 2 == 0:
+            other = await _book(repo, sid, uid + 1)
+            await repo.pay_order(other.order_no)
     for order in orders[::2]:
         await repo.pay_order(order.order_no)
+
+    empty = await http.get("/api/v1/orders/cursor", params={"user_id": uid + 999, "limit": 2})
+    assert empty.status_code == 200
+    assert empty.json() == {"items": [], "limit": 2, "next_cursor_id": None, "has_more": False}
 
     async with repo.gateway.session() as db:
         result = await db.execute(

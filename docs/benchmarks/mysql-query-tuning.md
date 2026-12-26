@@ -103,36 +103,39 @@ EXPLAIN: type=ref, key=idx_booking_order_session_status_qty, Extra="Using index"
 
 ## 四、工程权衡与实测边界观察
 
-1. **写入开销权衡（索引并非越多越好）**：
-   - 在 100 万行实库上执行 `0003` 在线加这两条索引实测耗时 **`7.25s`**（CLI 进程总耗时）。
-   - 对比增量写入 `90,000` 行脚本总耗时（含连接、批量提交与 `ANALYZE TABLE`）：加索引前为 `3.15s`，加两条联合/覆盖索引后为 `4.00s`（批量写入端到端耗时增加约 **+27%**）。因此本次只建了直接服务核心查询与对账的 2 条索引，未盲目堆砌低频索引。
+1. **写入开销权衡（索引并非越多越好，独立 CLI 计时记录）**：
+   - 在 100 万行实库上执行 `0003` 在线加这两条索引，独立实测 CLI 总耗时 **`7.25s`**。
+   - 对比增量写入 `90,000` 行脚本总耗时（含连接、批量提交与 `ANALYZE TABLE`，来自造数脚本 stdout 独立计时记录）：加索引前为 `3.15s`，加两条联合/覆盖索引后为 `4.00s`（批量写入端到端耗时增加约 **+27%**）。因此本次只建了直接服务核心查询与对账的 2 条索引，未盲目堆砌低频索引。
 2. **无 `status` 条件的游标查询（`q5_user_all_cursor`）**：
    - 保留 `idx_booking_order_user_id` 后，无 `status` 条件的热点用户查询在 100 万档 P50 维持在 `0.60 ms`；但在 1万/10万档 MySQL 优化器选择了 `index_merge(idx_booking_order_user_id, PRIMARY) + Using filesort`（P50 `0.70 / 2.43 ms`），在 100 万档对热点用户选择了 `PRIMARY` 反向扫。这是单列索引在隐式主键范围条件下的真实优化器行为；由于不带状态深分页并非核心高并发写瓶颈，暂不额外增加 `(user_id, id)` 显式联合索引以控制写放大。
 3. **大表批量删除后的 InnoDB Purge 干扰**：
-   - 实验过程中发现：从 100 万行直接 `DELETE` 后立刻回测 1 万行数据时，残留的 InnoDB delete-mark 墓碑页会导致 `ANALYZE TABLE` 统计信息失真（估算 `rows=1`，误选 `idx_booking_order_status_expire`）。已在 `scripts/seed_scale_orders.py` 中对大批量删除（仅限本地专用压测库）追加 `OPTIMIZE TABLE booking_order`，降低残留删除页对低量级复测的干扰。
+   - 实验过程中发现（独立实测现象）：从 100 万行直接 `DELETE` 后立刻回测 1 万行数据时，残留的 InnoDB delete-mark 墓碑页会导致 `ANALYZE TABLE` 统计信息失真（估算 `rows=1`，误选 `idx_booking_order_status_expire`）。已在 `scripts/seed_scale_orders.py` 提供显式 `--optimize` 选项（仅限本地专用压测库，并校验本机地址、非生产环境与脚本前缀订单），在清理百万数据后按需执行 `OPTIMIZE TABLE booking_order`，降低残留删除页对低量级复测的干扰。
 
 ---
 
 ## 五、一键复现命令
 
+> 复现输出默认写入临时目录 `tmp/`，避免覆盖仓库中已留档的 6 份原始基线 JSON。
+
 ```bash
 # 1. 复现优化前（先确保迁移在 0002 版本）
 uv run alembic downgrade 0002_hardening_constraints
-uv run python scripts/seed_scale_orders.py --reset --target-rows 10000 --seed 42
-uv run python scripts/bench_mysql_queries.py --stage before-10k --out docs/benchmarks/data/mysql_before_10k.json
+uv run python scripts/seed_scale_orders.py --reset --optimize --target-rows 10000 --seed 42
+uv run python scripts/bench_mysql_queries.py --stage before-10k --out tmp/mysql_before_10k.json
 uv run python scripts/seed_scale_orders.py --target-rows 100000 --seed 42
-uv run python scripts/bench_mysql_queries.py --stage before-100k --out docs/benchmarks/data/mysql_before_100k.json
+uv run python scripts/bench_mysql_queries.py --stage before-100k --out tmp/mysql_before_100k.json
 uv run python scripts/seed_scale_orders.py --target-rows 1000000 --seed 42
-uv run python scripts/bench_mysql_queries.py --stage before-1m --out docs/benchmarks/data/mysql_before_1m.json
+uv run python scripts/bench_mysql_queries.py --stage before-1m --out tmp/mysql_before_1m.json
 
 # 2. 升级 0003 联合/覆盖索引并在同等 100 万数据原位复测
 uv run alembic upgrade head
-uv run python scripts/bench_mysql_queries.py --stage after-1m --out docs/benchmarks/data/mysql_after_1m.json
+uv run python scripts/bench_mysql_queries.py --stage after-1m --out tmp/mysql_after_1m.json
 
-# 3. 重置复测 1 万与 10 万档（--reset 内置大删后 OPTIMIZE TABLE）并清理测试数据
-uv run python scripts/seed_scale_orders.py --reset --target-rows 10000 --seed 42
-uv run python scripts/bench_mysql_queries.py --stage after-10k --out docs/benchmarks/data/mysql_after_10k.json
+# 3. 彻底清理并重建复测 1 万与 10 万档（显式 --optimize 回收 100 万行删除墓碑页）
+uv run python scripts/seed_scale_orders.py --cleanup --optimize
+uv run python scripts/seed_scale_orders.py --target-rows 10000 --seed 42
+uv run python scripts/bench_mysql_queries.py --stage after-10k --out tmp/mysql_after_10k.json
 uv run python scripts/seed_scale_orders.py --target-rows 100000 --seed 42
-uv run python scripts/bench_mysql_queries.py --stage after-100k --out docs/benchmarks/data/mysql_after_100k.json
-uv run python scripts/seed_scale_orders.py --cleanup
+uv run python scripts/bench_mysql_queries.py --stage after-100k --out tmp/mysql_after_100k.json
+uv run python scripts/seed_scale_orders.py --cleanup --optimize
 ```

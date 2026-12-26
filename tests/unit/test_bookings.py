@@ -175,6 +175,10 @@ def test_order_cursor_pages(client):
         "has_more": False,
     }
     repo.list_orders_cursor.assert_awaited_with(8, 0, 42, 1)
+    repo.list_orders_cursor.return_value = ([], None, False)
+    empty = client.get("/api/v1/orders/cursor?user_id=999")
+    assert empty.status_code == 200
+    assert empty.json() == {"items": [], "limit": 20, "next_cursor_id": None, "has_more": False}
     detail = client.get("/api/v1/orders/BK001")
     assert detail.status_code == 200
     assert detail.json() == original
