@@ -34,6 +34,22 @@ class BookingOrderRecord:
     created_at: datetime
 
 
+@dataclass(frozen=True)
+class ClosedOrderInfo:
+    order_no: str
+    session_id: int
+    user_id: int
+    quantity: int
+
+
+@dataclass(frozen=True)
+class SessionReconcileState:
+    orders: dict[str, dict[str, int]]
+    active_by_user: dict[int, int]
+    quota_by_user: dict[int, int]
+    existing_order_nos: set[str]
+
+
 _ORDER_COLUMNS = [getattr(BookingOrder, field.name) for field in fields(BookingOrderRecord)]
 
 
@@ -308,16 +324,30 @@ class BookingRepository:
                 raise AppError(409, "INVALID_ORDER_STATE", "当前订单状态不允许取消")
             return order
 
-    async def close_expired_orders(self, limit: int = 100, now: datetime | None = None) -> int:
+    async def close_expired_orders(
+        self, limit: int = 100, now: datetime | None = None, *, session_id: int | None = None
+    ) -> int:
+        return len(
+            await self.close_expired_orders_with_details(
+                limit=limit, now=now, session_id=session_id
+            )
+        )
+
+    async def close_expired_orders_with_details(
+        self, limit: int = 100, now: datetime | None = None, *, session_id: int | None = None
+    ) -> list[ClosedOrderInfo]:
         now = _order_time(now)
-        expired = (
+        expired: tuple[ColumnElement[bool], ...] = (
             BookingOrder.status == OrderStatus.PENDING_PAY,
             BookingOrder.expire_at <= now,
         )
+        if session_id is not None:
+            expired = (*expired, BookingOrder.session_id == session_id)
         async with self.gateway.session() as db:
             result = await db.execute(
                 select(
                     BookingOrder.id,
+                    BookingOrder.order_no,
                     BookingOrder.session_id,
                     BookingOrder.user_id,
                     BookingOrder.quantity,
@@ -328,7 +358,7 @@ class BookingRepository:
             )
             candidates = result.all()
 
-        closed = 0
+        closed = []
         for order in candidates:
             try:
                 async with self.gateway.session() as db, db.begin():
@@ -343,8 +373,41 @@ class BookingRepository:
             except Exception:
                 logger.exception("单笔超时关单失败，跳过继续处理: order_id=%s", order.id)
                 continue
-            closed += 1
+            closed.append(
+                ClosedOrderInfo(order.order_no, order.session_id, order.user_id, order.quantity)
+            )
         return closed
+
+    async def get_session_reconcile_state(self, session_id: int) -> SessionReconcileState:
+        scope = BookingOrder.session_id == session_id
+        async with self.gateway.session() as db:
+            rows = await db.execute(
+                select(BookingOrder.status, func.count(), func.sum(BookingOrder.quantity))
+                .where(scope)
+                .group_by(BookingOrder.status)
+            )
+            orders = {
+                OrderStatus(status).name: {"count": count, "qty": int(qty)}
+                for status, count, qty in rows
+            }
+            active = await db.execute(
+                select(BookingOrder.user_id, func.sum(BookingOrder.quantity))
+                .where(scope, BookingOrder.status.in_([OrderStatus.PENDING_PAY, OrderStatus.PAID]))
+                .group_by(BookingOrder.user_id)
+            )
+            quotas = await db.execute(
+                select(UserSessionQuota.user_id, UserSessionQuota.booked_qty).where(
+                    UserSessionQuota.session_id == session_id,
+                    UserSessionQuota.booked_qty > 0,
+                )
+            )
+            order_nos = await db.scalars(select(BookingOrder.order_no).where(scope))
+            return SessionReconcileState(
+                orders=orders,
+                active_by_user={uid: int(qty) for uid, qty in active},
+                quota_by_user=dict(quotas.all()),
+                existing_order_nos=set(order_nos),
+            )
 
     async def list_orders_offset(
         self, user_id: int, status: int | None, page: int, page_size: int

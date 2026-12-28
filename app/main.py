@@ -30,10 +30,20 @@ from app.services.session_cache_service import SessionCacheService
 logger = logging.getLogger(__name__)
 
 
-async def _sweep_orders(repo: BookingRepository, settings: Settings) -> None:
+async def _sweep_orders(
+    repo: BookingRepository,
+    settings: Settings,
+    stock_lua_repo: StockLuaRepository | None,
+    cache_repo: SessionCacheRepository | None,
+) -> None:
     while True:
         try:
-            closed = await close_expired_orders(repo, limit=settings.order_sweep_batch_size)
+            closed = await close_expired_orders(
+                repo,
+                limit=settings.order_sweep_batch_size,
+                stock_lua_repo=stock_lua_repo,
+                cache_repo=cache_repo,
+            )
             if closed >= settings.order_sweep_batch_size:
                 await asyncio.sleep(0)
                 continue
@@ -69,6 +79,7 @@ def create_app(
                 cache = create_cache_gateway(settings)
             app.state.cache_gateway = cache
             cache_repo = SessionCacheRepository(cache) if cache is not None else None
+            app.state.session_cache_repo = cache_repo
             app.state.stock_lua_repo = None
             app.state.booking_stream_repo = None
             app.state.booking_v2_service = None
@@ -90,7 +101,11 @@ def create_app(
                 app.state.session_repo, cache_repo, settings
             )
             if settings.order_sweep_enabled and app.state.booking_repo is not None:
-                sweep_task = asyncio.create_task(_sweep_orders(app.state.booking_repo, settings))
+                sweep_task = asyncio.create_task(
+                    _sweep_orders(
+                        app.state.booking_repo, settings, app.state.stock_lua_repo, cache_repo
+                    )
+                )
             yield
         finally:
             if sweep_task is not None:

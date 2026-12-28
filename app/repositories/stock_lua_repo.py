@@ -79,12 +79,13 @@ if not redis.call('SET', released, '1', 'NX', 'EX', ttl) then
     return 0
 end
 if redis.call('EXISTS', meta) == 1 then
-    local avail, total = unpack(redis.call('HMGET', meta, 'available_stock', 'total_stock'))
     local n = tonumber(qty)
-    local delta = math.min(n, tonumber(total) - tonumber(avail))
-    redis.call('HINCRBY', meta, 'available_stock', delta)
     local booked = tonumber(redis.call('HGET', quota, uid) or '0')
+    -- 对账已释放配额时，重试取消不能再次增加余票。
     if booked >= n then
+        local avail, total = unpack(redis.call('HMGET', meta, 'available_stock', 'total_stock'))
+        local delta = math.min(n, tonumber(total) - tonumber(avail))
+        redis.call('HINCRBY', meta, 'available_stock', delta)
         redis.call('HINCRBY', quota, uid, -n)
     end
 end
@@ -191,6 +192,22 @@ class StockLuaRepository:
             *(self._idem_key(rid) for rid in request_ids),
             *(self._released_key(order) for order in order_nos),
         )
+
+    async def cleanup_orphan_idems(self, session_id: int, existing_order_nos: set[str]) -> int:
+        keys = await self.cache.scan_keys(f"{self.prefix}:booking:idem:*")
+        values = await self.cache.mget(keys)
+        orphan_keys = []
+        for key, value in zip(keys, values, strict=True):
+            parts = value.split("|") if value else []
+            if len(parts) != 4 or not all(parts):
+                continue
+            order_no, _, sid, _ = parts
+            if sid == str(session_id) and order_no not in existing_order_nos:
+                orphan_keys.append(key)
+        if not orphan_keys:
+            return 0
+        deleted = await self.cache.delete(*orphan_keys)
+        return len(orphan_keys) if deleted is None else deleted
 
     async def reserve_atomic(
         self,

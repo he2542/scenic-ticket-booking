@@ -3,19 +3,16 @@
 import asyncio
 import os
 from collections import Counter
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 
-from app.core.config import Settings
-from app.db.models import BookingOrder, ScenicSpot, TicketSession, UserSessionQuota
-from app.main import create_app
+from app.db.models import BookingOrder, TicketSession, UserSessionQuota
 from app.repositories.booking_stream_repo import BookingStreamMessage
 from app.services.booking_consumer_service import BookingConsumerService
+from tests.integration.booking_cases import booking_case
 
 pytestmark = [
     pytest.mark.skipif(os.getenv("RUN_DB_TESTS") != "1", reason="需设置 RUN_DB_TESTS=1"),
@@ -23,63 +20,8 @@ pytestmark = [
 ]
 
 
-@asynccontextmanager
-async def _booking_case(claim_idle_ms: int = 30000):
-    tag = uuid4().hex[:8]
-    stream_key = f"stream:test:booking:{tag}"
-    dlq_key = f"stream:test:dlq:{tag}"
-    group_name = f"group-{tag}"
-    settings = Settings(
-        order_sweep_enabled=False,
-        booking_stream_key=stream_key,
-        booking_dlq_stream_key=dlq_key,
-        booking_stream_group=group_name,
-        booking_stream_max_retries=3,
-        booking_stream_claim_idle_ms=claim_idle_ms,
-    )
-    app = create_app(settings)
-    request_ids: list[str] = []
-    order_nos: list[str] = []
-
-    async with app.router.lifespan_context(app):
-        gateway = app.state.db_gateway
-        cache = app.state.cache_gateway
-        assert gateway is not None and cache is not None
-        now = datetime.now(UTC).replace(tzinfo=None)
-        async with gateway.session() as db, db.begin():
-            spot = ScenicSpot(code=f"v2-async-{tag}", name="异步削峰测试景区")
-            db.add(spot)
-            await db.flush()
-            ticket = TicketSession(
-                spot_id=spot.id,
-                session_date=now.date(),
-                time_slot="全天",
-                ticket_name="异步压测票",
-                price_cents=8800,
-                total_stock=20,
-                available_stock=20,
-                per_user_limit=1,
-                sale_start_at=now - timedelta(hours=1),
-                sale_end_at=now + timedelta(hours=1),
-            )
-            db.add(ticket)
-            await db.flush()
-            spot_id, session_id = spot.id, ticket.id
-
-        try:
-            yield app, tag, spot_id, session_id, request_ids, order_nos
-        finally:
-            await app.state.stock_lua_repo.clear_session(session_id, request_ids, order_nos)
-            await cache.delete(stream_key, dlq_key, f"ticket:session:{session_id}")
-            async with gateway.session() as db, db.begin():
-                for model in (BookingOrder, UserSessionQuota):
-                    await db.execute(delete(model).where(model.session_id == session_id))
-                await db.execute(delete(TicketSession).where(TicketSession.id == session_id))
-                await db.execute(delete(ScenicSpot).where(ScenicSpot.id == spot_id))
-
-
 async def test_v2_async_peak_shaving_backlog_idempotency_and_dlq():
-    async with _booking_case() as case:
+    async with booking_case() as case:
         app, tag, spot_id, session_id, request_ids, order_nos = case
         gateway = app.state.db_gateway
         # 1. 不启动 Consumer，100 并发抢 20 张票：验证 202 异步受理与真实积压。
@@ -201,7 +143,7 @@ async def test_v2_async_peak_shaving_backlog_idempotency_and_dlq():
 
 
 async def test_v2_cross_worker_xautoclaim_takeover():
-    async with _booking_case(claim_idle_ms=0) as case:
+    async with booking_case(claim_idle_ms=0) as case:
         app, tag, spot_id, session_id, request_ids, order_nos = case
         stream = app.state.booking_stream_repo
         request_id = f"takeover-{tag}"
@@ -249,7 +191,7 @@ async def test_v2_cross_worker_xautoclaim_takeover():
 
 
 async def test_v2_failed_xadd_allows_same_request_retry():
-    async with _booking_case() as case:
+    async with booking_case() as case:
         app, tag, _, session_id, request_ids, order_nos = case
         cache = app.state.cache_gateway
         stream = app.state.booking_stream_repo

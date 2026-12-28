@@ -1,15 +1,21 @@
+import logging
 from dataclasses import asdict
+from datetime import datetime
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.order_status import order_status_name, parse_order_status
-from app.repositories.booking_repo import BookingOrderRecord, BookingRepository
+from app.repositories.booking_repo import BookingOrderRecord, BookingRepository, ClosedOrderInfo
+from app.repositories.session_cache_repo import SessionCacheRepository
+from app.repositories.stock_lua_repo import StockLuaRepository
 from app.schemas.booking import (
     BookingCreateRequest,
     OrderCursorListResponse,
     OrderListResponse,
     OrderResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _require_repo(repo: BookingRepository | None) -> BookingRepository:
@@ -44,8 +50,35 @@ async def pay_order(repo: BookingRepository | None, order_no: str) -> OrderRespo
     return _order_response(await _require_repo(repo).pay_order(order_no))
 
 
-async def cancel_order(repo: BookingRepository | None, order_no: str) -> OrderResponse:
-    return _order_response(await _require_repo(repo).cancel_order(order_no))
+async def _release_stock(
+    stock: StockLuaRepository, order: BookingOrderRecord | ClosedOrderInfo
+) -> None:
+    try:
+        await stock.release_atomic(order.order_no, order.user_id, order.session_id, order.quantity)
+    except Exception:
+        logger.warning("Redis 库存回补失败，订单 %s", order.order_no, exc_info=True)
+
+
+async def invalidate_session_cache(cache: SessionCacheRepository, session_id: int) -> None:
+    try:
+        await cache.invalidate(session_id)
+    except Exception:
+        logger.warning("场次缓存失效失败，场次 %s", session_id, exc_info=True)
+
+
+async def cancel_order(
+    repo: BookingRepository | None,
+    order_no: str,
+    *,
+    stock_lua_repo: StockLuaRepository | None = None,
+    cache_repo: SessionCacheRepository | None = None,
+) -> OrderResponse:
+    record = await _require_repo(repo).cancel_order(order_no)
+    if stock_lua_repo is not None:
+        await _release_stock(stock_lua_repo, record)
+    if cache_repo is not None:
+        await invalidate_session_cache(cache_repo, record.session_id)
+    return _order_response(record)
 
 
 async def list_orders(
@@ -90,5 +123,22 @@ async def list_orders_cursor(
     )
 
 
-async def close_expired_orders(repo: BookingRepository | None, limit: int = 100) -> int:
-    return await _require_repo(repo).close_expired_orders(limit=limit)
+async def close_expired_orders(
+    repo: BookingRepository | None,
+    limit: int = 100,
+    *,
+    stock_lua_repo: StockLuaRepository | None = None,
+    cache_repo: SessionCacheRepository | None = None,
+    now: datetime | None = None,
+    session_id: int | None = None,
+) -> int:
+    closed_orders = await _require_repo(repo).close_expired_orders_with_details(
+        limit=limit, now=now, session_id=session_id
+    )
+    if stock_lua_repo is not None:
+        for order in closed_orders:
+            await _release_stock(stock_lua_repo, order)
+    if cache_repo is not None:
+        for sid in {order.session_id for order in closed_orders}:
+            await invalidate_session_cache(cache_repo, sid)
+    return len(closed_orders)
