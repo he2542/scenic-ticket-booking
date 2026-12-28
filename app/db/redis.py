@@ -1,3 +1,5 @@
+from typing import Any
+
 from redis.asyncio import BlockingConnectionPool, Redis
 
 from app.core.config import Settings
@@ -14,10 +16,19 @@ class RedisManager:
             max_connections=100,
             timeout=5,
         )
-        self.client = Redis(connection_pool=pool)
+        self.client = Redis.from_pool(pool)
 
     async def ping(self) -> bool:
         return await self.client.ping()
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: str | int) -> Any:
+        return await self.client.eval(script, numkeys, *keys_and_args)
+
+    async def hset(self, key: str, mapping: dict[str, str | int]) -> int:
+        return await self.client.hset(key, mapping=mapping)
+
+    async def hgetall(self, key: str) -> dict[str, str]:
+        return await self.client.hgetall(key)
 
     async def get(self, key: str) -> str | None:
         return await self.client.get(key)
