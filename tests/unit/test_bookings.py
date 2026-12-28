@@ -126,8 +126,9 @@ def test_order_action(client, action, code, status, field):
     original = client.post("/api/v1/bookings", json=PAYLOAD).json()
     repo = client.app.state.booking_repo
     when = repo.order.created_at + timedelta(seconds=1)
-    method = AsyncMock(return_value=replace(repo.order, status=code, **{field: when}))
-    setattr(repo, f"{action}_order", method)
+    record = replace(repo.order, status=code, **{field: when})
+    method = AsyncMock(return_value=(record, True) if action == "cancel" else record)
+    setattr(repo, "cancel_order_with_status" if action == "cancel" else "pay_order", method)
     response = client.post(f"/api/v1/orders/BK001/{action}")
     assert response.status_code == 200
     assert response.json() == {**original, "status": status, field: when.isoformat()}
@@ -144,7 +145,8 @@ def test_order_action(client, action, code, status, field):
 )
 def test_order_action_conflict(client, action, code, message):
     method = AsyncMock(side_effect=AppError(409, code, message))
-    setattr(client.app.state.booking_repo, f"{action}_order", method)
+    name = "cancel_order_with_status" if action == "cancel" else "pay_order"
+    setattr(client.app.state.booking_repo, name, method)
     response = client.post(f"/api/v1/orders/BK001/{action}")
     assert response.status_code == 409
     assert response.json() == {"code": code, "message": message}

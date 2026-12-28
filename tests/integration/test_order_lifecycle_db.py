@@ -15,6 +15,7 @@ from app.core.exceptions import AppError
 from app.core.order_status import OrderStatus
 from app.db.models import BookingOrder, ScenicSpot, TicketSession, UserSessionQuota
 from app.main import create_app
+from tests.integration.booking_cases import check_sweep_scope
 
 pytestmark = [
     pytest.mark.skipif(os.getenv("RUN_DB_TESTS") != "1", reason="需设置 RUN_DB_TESTS=1"),
@@ -71,21 +72,6 @@ async def _book(repo, session_id, user_id, quantity=1, expire_seconds=300):
     return order
 
 
-async def _check_sweep_scope(repo, session_id, cutoff):
-    # 扫描覆盖全库，避免回补其他用例的订单。
-    async with repo.gateway.session() as db:
-        other = await db.scalar(
-            select(BookingOrder.id)
-            .where(
-                BookingOrder.session_id != session_id,
-                BookingOrder.status == OrderStatus.PENDING_PAY,
-                BookingOrder.expire_at <= cutoff,
-            )
-            .limit(1)
-        )
-        assert other is None, "测试库中存在其他到期订单，请使用独立测试库"
-
-
 async def _assert_balance(repo, session_id, expected_quotas):
     async with repo.gateway.session() as db:
         ticket = await db.get(TicketSession, session_id)
@@ -135,7 +121,7 @@ async def test_concurrent_sweeps(booking):
     for order in orders[:2]:
         await repo.pay_order(order.order_no, now=order.created_at)
     cutoff = max(order.expire_at for order in orders)
-    await _check_sweep_scope(repo, sid, cutoff)
+    await check_sweep_scope(repo, sid, cutoff)
     with pytest.raises(AppError) as error:
         await repo.pay_order(orders[-1].order_no, now=cutoff)
     assert error.value.code == "ORDER_EXPIRED"
@@ -152,7 +138,7 @@ async def test_pay_vs_timeout(booking):
     repo, sid, uid, _ = booking
     order = await _book(repo, sid, uid, 2, 1)
     cutoff = order.expire_at
-    await _check_sweep_scope(repo, sid, cutoff)
+    await check_sweep_scope(repo, sid, cutoff)
     # 支付请求在到期前一毫秒发起，关单请求恰好在到期时发起。
     pay_at = cutoff - timedelta(milliseconds=1)
 

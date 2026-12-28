@@ -61,7 +61,13 @@ async def pay(request: Request, order_no: str) -> OrderResponse:
 
 @router.post("/orders/{order_no}/cancel", summary="取消订单")
 async def cancel(request: Request, order_no: str) -> OrderResponse:
-    return await cancel_order(request.app.state.booking_repo, order_no)
+    state = request.app.state
+    return await cancel_order(
+        state.booking_repo,
+        order_no,
+        stock_lua_repo=getattr(state, "stock_lua_repo", None),
+        cache_repo=getattr(state, "session_cache_repo", None),
+    )
 
 
 @router.get("/orders", summary="分页查询用户订单")

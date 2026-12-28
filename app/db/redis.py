@@ -34,12 +34,17 @@ class RedisManager:
     async def get(self, key: str) -> str | None:
         return await self.client.get(key)
 
+    async def scan_keys(self, pattern: str) -> list[str]:
+        return [key async for key in self.client.scan_iter(match=pattern)]
+
+    async def mget(self, keys: list[str]) -> list[str | None]:
+        return await self.client.mget(keys) if keys else []
+
     async def set(self, key: str, value: str, ex: int) -> None:
         await self.client.set(key, value, ex=ex)
 
-    async def delete(self, *keys: str) -> None:
-        if keys:
-            await self.client.delete(*keys)
+    async def delete(self, *keys: str) -> int:
+        return await self.client.delete(*keys) if keys else 0
 
     async def xadd(self, name: str, fields: dict[str, str]) -> str:
         return await self.client.xadd(name, fields)
@@ -82,6 +87,12 @@ class RedisManager:
 
     async def xpending(self, name: str, groupname: str) -> dict:
         return await self.client.xpending(name, groupname)
+
+    async def xinfo_groups(self, name: str) -> list[dict[str, Any]]:
+        try:
+            return await self.client.xinfo_groups(name)
+        except ResponseError:
+            return []
 
     async def xrange(self, name: str, count: int | None = None) -> list:
         return await self.client.xrange(name, count=count)

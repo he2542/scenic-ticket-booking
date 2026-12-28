@@ -79,12 +79,13 @@ if not redis.call('SET', released, '1', 'NX', 'EX', ttl) then
     return 0
 end
 if redis.call('EXISTS', meta) == 1 then
-    local avail, total = unpack(redis.call('HMGET', meta, 'available_stock', 'total_stock'))
     local n = tonumber(qty)
-    local delta = math.min(n, tonumber(total) - tonumber(avail))
-    redis.call('HINCRBY', meta, 'available_stock', delta)
     local booked = tonumber(redis.call('HGET', quota, uid) or '0')
+    -- 配额不足时跳过回补。
     if booked >= n then
+        local avail, total = unpack(redis.call('HMGET', meta, 'available_stock', 'total_stock'))
+        local delta = math.min(n, tonumber(total) - tonumber(avail))
+        redis.call('HINCRBY', meta, 'available_stock', delta)
         redis.call('HINCRBY', quota, uid, -n)
     end
 end
@@ -108,6 +109,16 @@ return 1
 
 _SNAPSHOT_LUA = """
 return {redis.call('HGETALL', KEYS[1]), redis.call('HGETALL', KEYS[2])}
+"""
+
+_DELETE_IF_MATCH_LUA = """
+local deleted = 0
+for i = 1, #KEYS do
+    if redis.call('GET', KEYS[i]) == ARGV[i] then
+        deleted = deleted + redis.call('DEL', KEYS[i])
+    end
+end
+return deleted
 """
 
 
@@ -191,6 +202,28 @@ class StockLuaRepository:
             *(self._idem_key(rid) for rid in request_ids),
             *(self._released_key(order) for order in order_nos),
         )
+
+    async def cleanup_orphan_idems(self, session_id: int, existing_order_nos: set[str]) -> int:
+        keys = await self.cache.scan_keys(f"{self.prefix}:booking:idem:*")
+        values = await self.cache.mget(keys)
+        orphans = []
+        for key, value in zip(keys, values, strict=True):
+            if not value:
+                continue
+            parts = value.split("|")
+            if len(parts) != 4 or not all(parts):
+                continue
+            order_no, _, sid, _ = parts
+            if sid == str(session_id) and order_no not in existing_order_nos:
+                orphans.append((key, value))
+        deleted = 0
+        for start in range(0, len(orphans), 500):
+            chunk_keys, chunk_vals = zip(*orphans[start : start + 500], strict=True)
+            count = await self.cache.eval(
+                _DELETE_IF_MATCH_LUA, len(chunk_keys), *chunk_keys, *chunk_vals
+            )
+            deleted += int(count)
+        return deleted
 
     async def reserve_atomic(
         self,
