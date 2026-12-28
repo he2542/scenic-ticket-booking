@@ -149,6 +149,29 @@ async def test_fault_injection_redis_reserved_without_enqueue():
         await _assert_final(service, sid, total=3, paid=3)
 
 
+async def test_repair_preserves_undelivered_reservation_without_drain():
+    async with _scenario() as case:
+        state, sid, submit, consumer, service, request_ids = case
+        order = await submit(1)
+        stock = state.stock_lua_repo
+        key = f"{stock.prefix}:booking:idem:{request_ids[0]}"
+        before = await stock.get_snapshot(sid)
+        assert before.available_stock == 2 and before.quotas == {1: 1}
+        assert await state.cache_gateway.get(key) == f"{order}|1|{sid}|1"
+        stats = await state.booking_stream_repo.get_stats()
+        assert stats.pending_count == 0 and stats.lag == 1
+
+        report = await service.reconcile_session(sid, repair=True, drain_first=False)
+
+        assert report.mysql_ok and not report.ok and not report.repaired
+        assert any("pending=0" in msg and "lag=1" in msg for msg in report.failures)
+        assert report.orphan_idems_cleaned == 0
+        assert await stock.get_snapshot(sid) == before
+        assert await state.cache_gateway.get(key) == f"{order}|1|{sid}|1"
+        await _drain(consumer, 1)
+        assert (await service.reconcile_session(sid)).ok
+
+
 async def test_fault_injection_consumer_crash_and_cancel_redis_miss():
     async with _scenario() as case:
         state, sid, submit, consumer, service, _ = case
@@ -180,11 +203,17 @@ async def test_fault_injection_consumer_crash_and_cancel_redis_miss():
         assert fixed.orphan_idems_cleaned == 0
         assert fixed.mysql_available_stock == fixed.redis_available_stock_after == 1
         stats = await stream.get_stats()
-        assert stats.pending_count == stats.dlq_len == 0
+        assert stats.pending_count == stats.lag == stats.dlq_len == 0
         assert (await state.stock_lua_repo.get_snapshot(sid)).quotas == {2: 1, 3: 1}
-        # 首次取消时断连，没有写回补标记。对账后重试不能多放一张票。
+
+        # 用户 1 用新请求买走最后一张票，再重放旧订单的取消请求。
+        second = await submit(1, f"rebuy-{first}")
+        assert second != first
+        await _drain(consumer, 1)
+        before = await state.stock_lua_repo.get_snapshot(sid)
+        assert before.available_stock == 0 and before.quotas == {1: 1, 2: 1, 3: 1}
         replay = await cancel_order(repo, first, stock_lua_repo=state.stock_lua_repo)
         assert replay == cancelled
-        assert (await state.stock_lua_repo.get_snapshot(sid)).available_stock == 1
-        await _pay(repo, pending)
-        await _assert_final(service, sid, total=3, paid=2)
+        assert await state.stock_lua_repo.get_snapshot(sid) == before
+        await _pay(repo, [*pending, second])
+        await _assert_final(service, sid, total=3, paid=3)

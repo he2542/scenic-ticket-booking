@@ -307,6 +307,11 @@ class BookingRepository:
             raise AppError(409, "INVALID_ORDER_STATE", "当前订单状态不允许支付")
 
     async def cancel_order(self, order_no: str, now: datetime | None = None) -> BookingOrderRecord:
+        return (await self.cancel_order_with_status(order_no, now=now))[0]
+
+    async def cancel_order_with_status(
+        self, order_no: str, now: datetime | None = None
+    ) -> tuple[BookingOrderRecord, bool]:
         now = _order_time(now)
         async with self.gateway.session() as db, db.begin():
             result = await db.execute(
@@ -318,11 +323,12 @@ class BookingRepository:
                 .values(status=OrderStatus.CANCELLED, closed_at=now)
             )
             order = await _require_order(db, order_no)
-            if result.rowcount == 1:
+            changed = result.rowcount == 1
+            if changed:
                 await _release(db, order.session_id, order.user_id, order.quantity)
             elif order.status != OrderStatus.CANCELLED:
                 raise AppError(409, "INVALID_ORDER_STATE", "当前订单状态不允许取消")
-            return order
+            return order, changed
 
     async def close_expired_orders(
         self, limit: int = 100, now: datetime | None = None, *, session_id: int | None = None

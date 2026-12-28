@@ -140,13 +140,23 @@ class ReconciliationService:
                 if closed < 100:
                     break
 
+        # 先确认消费组已排空，再读取用于校准的数据库快照。
+        failures = []
+        if repair and self.consumer_service is not None:
+            stream_stats = await self.consumer_service.stream_repo.get_stats()
+            if stream_stats.pending_count > 0 or stream_stats.lag > 0:
+                failures.append(
+                    f"预约消息消费组未排空，禁止修复：pending={stream_stats.pending_count}，"
+                    f"lag={stream_stats.lag}"
+                )
+
         record = await self.session_repo.get_session_with_spot(session_id)
         if record is None:
             raise AppError(404, "SESSION_NOT_FOUND", "预约场次不存在")
         state = await self.booking_repo.get_session_reconcile_state(session_id)
         summary = mysql_summary(record, state, expect_no_pending)
-        failures = summary["failures"]
-        mysql_ok = not failures
+        mysql_ok = not summary["failures"]
+        failures.extend(summary["failures"])
 
         stock = self.stock_lua_repo
         before = after = None
@@ -159,7 +169,7 @@ class ReconciliationService:
                 diff = before.available_stock - record.available_stock
             mismatches = quota_mismatch_count(before.quotas if before else {}, state.active_by_user)
             final_mismatches = mismatches
-            if repair and mysql_ok:
+            if repair and not failures:
                 if before is None or diff or mismatches or before.total_stock != record.total_stock:
                     await stock.warm_session(record, state.active_by_user, only_if_missing=False)
                     repaired = True

@@ -31,7 +31,7 @@
 
 ## 三、真实故障注入实库验收结果（MySQL 8.4.0 + Redis 7.4.11）
 
-集成测试位置：[tests/integration/test_consistency_reconciliation_db.py](../../tests/integration/test_consistency_reconciliation_db.py)（随全量套件 `RUN_DB_TESTS=1 uv run pytest -v` 88 项全通过）：
+集成测试位置：[tests/integration/test_consistency_reconciliation_db.py](../../tests/integration/test_consistency_reconciliation_db.py)（随全量套件 `RUN_DB_TESTS=1 uv run pytest -v` 99 项全通过）：
 
 | 验收场景 | 注入的真实故障 / 条件 | 对账与补偿实测结果 | 最终守恒核验 |
 | :--- | :--- | :--- | :--- |

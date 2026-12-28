@@ -53,7 +53,7 @@
 
 ---
 
-### 3. 场景 C：V2 积压排空落库 + 5 秒短窗口超时双端自动回补
+### 3. 场景 C：5 秒短窗口超时批量关单与双端回补（未启用 `--repair`）
 
 在 V2 抢票结束后（未提前启动 Consumer，形成真实积压 `stream_len=1000, pending_count=0, dlq_len=0`）：
 
@@ -61,9 +61,9 @@
    - 耗时：**`6,562 ms`（6.56 秒，约 `152 单/秒`）**
    - 消费统计：`processed=1000`, `created=1000`, `deduplicated=0`, `retried=0`, `dlq=0`
    - 落库后双端核验（`verify_consistency.py --check-redis`）：`available_stock=0`, `redis_available_stock=0`, `pending_qty=1000`, `user_quota_mismatch_count=0`, `redis_quota_mismatch_count=0`, **`ok=true`**
-2. **5 秒短窗口超时自动关单与双端回补（不启用 `--repair`）**
-   - 等待 `6s` 让 1,000 笔待支付订单到期，执行 `reconcile_stock.py --session-id <SID> --close-expired --expect-no-pending`：
-   - 耗时：**`4,442 ms`（4.44 秒，约 `225 单/秒`）**
+2. **批量关单与双端回补**
+   - 订单超时窗口为 5 秒。落库核验后等待 `6s`，待 1,000 笔订单全部到期，再执行 `reconcile_stock.py --session-id <V2_SESSION_ID> --close-expired --expect-no-pending` 触发批量关单。后台常驻定时任务未参与本次关单。
+   - 命令执行耗时 **`4,442 ms`（4.44 秒，约 `225 单/秒`）**，包含批量关单、MySQL 与 Redis 回补及终态核验，不含到期前的等待时间。
    - 结果：`expired_closed=1000`, `mysql_available_stock=1000`, `redis_available_stock_after=1000`, `redis_stock_diff_before=0`, `redis_quota_mismatch_before=0`, **`repaired=false`**（关单路径自身完成双端精准回补，无需对账修补）, **`ok=true`**。
 
 ---

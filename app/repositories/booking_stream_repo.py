@@ -33,6 +33,7 @@ class StreamStats:
     stream_len: int
     pending_count: int
     dlq_len: int
+    lag: int = 0
 
 
 _codec = TypeAdapter(BookingStreamMessage)
@@ -123,11 +124,19 @@ class BookingStreamRepository:
 
     async def get_stats(self) -> StreamStats:
         await self.ensure_group()
-        pending = await self.cache.xpending(self.stream_key, self.group_name)
+        groups = await self.cache.xinfo_groups(self.stream_key)
+        group = next((g for g in groups if g["name"] == self.group_name), {})
+        # 同次读取待确认数和未投递数，避免漏掉刚被消费者取走的消息。
+        pending = group.get("pending")
+        if pending is None:
+            pending = (await self.cache.xpending(self.stream_key, self.group_name))["pending"]
+        stream_len = await self.cache.xlen(self.stream_key)
+        lag = group.get("lag")
         return StreamStats(
-            stream_len=await self.cache.xlen(self.stream_key),
-            pending_count=pending["pending"],
+            stream_len=stream_len,
+            pending_count=pending,
             dlq_len=await self.cache.xlen(self.dlq_key),
+            lag=int(lag) if isinstance(lag, int) else stream_len,
         )
 
     async def read_dlq(self, count: int = 50) -> list[dict[str, str]]:

@@ -100,6 +100,28 @@ async def stock():
                     await db.execute(delete(ScenicSpot).where(ScenicSpot.id == spot_id))
 
 
+async def test_cleanup_preserves_idem_reused_by_another_session(stock, monkeypatch):
+    repo, sid, reserve = stock
+    assert (await reserve("reused")).code == "OK"
+    assert (await reserve("orphan", uid=2)).code == "OK"
+    cache = repo.cache
+    reused = f"{repo.prefix}:booking:idem:reused"
+    orphan = f"{repo.prefix}:booking:idem:orphan"
+    replacement = f"BK-new|3|{sid + 1}|1"
+    mget = cache.mget
+
+    async def replace_after_read(keys):
+        values = await mget(keys)
+        # 保留读取时的旧值，在执行清理脚本前模拟其他场次复用该键。
+        await cache.set(reused, replacement, ex=60)
+        return values
+
+    monkeypatch.setattr(cache, "mget", replace_after_read)
+    assert await repo.cleanup_orphan_idems(sid, set()) == 1
+    assert await cache.get(reused) == replacement
+    assert await cache.get(orphan) is None
+
+
 async def test_500_users_compete_for_50_tickets(stock):
     repo, sid, reserve = stock
     results = await concurrent(*(reserve(f"req-{uid}", uid) for uid in range(1, 501)))

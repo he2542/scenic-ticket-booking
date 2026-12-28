@@ -1,6 +1,6 @@
 from dataclasses import asdict, replace
 from datetime import datetime
-from unittest.mock import AsyncMock, call
+from unittest.mock import ANY, AsyncMock, call
 
 import pytest
 
@@ -12,6 +12,7 @@ from app.repositories.booking_repo import (
     ClosedOrderInfo,
     SessionReconcileState,
 )
+from app.repositories.booking_stream_repo import BookingStreamRepository, StreamStats
 from app.repositories.cache_gateway import CacheGateway
 from app.repositories.session_cache_repo import SessionCacheRepository
 from app.repositories.session_repo import SessionRepository, TicketSessionRecord
@@ -56,18 +57,21 @@ def service():
     stock = AsyncMock(spec=StockLuaRepository)
     stock.get_snapshot.return_value = HEALTHY
     stock.cleanup_orphan_idems.return_value = 0
+    consumer = AsyncMock(spec=BookingConsumerService)
+    consumer.stream_repo = AsyncMock(spec=BookingStreamRepository)
+    consumer.stream_repo.get_stats.return_value = StreamStats(1, 0, 0, lag=0)
     return ReconciliationService(
         sessions,
         bookings,
         stock,
-        AsyncMock(spec=BookingConsumerService),
+        consumer,
         AsyncMock(spec=SessionCacheRepository),
     )
 
 
-async def test_cancel_keeps_committed_result_when_redis_fails(service, caplog):
-    repo, stock, cache = service.booking_repo, service.stock_lua_repo, service.cache_repo
-    repo.cancel_order.return_value = BookingOrderRecord(
+@pytest.fixture
+def cancelled_order():
+    return BookingOrderRecord(
         order_no="BK1",
         request_id="request-1",
         user_id=8,
@@ -81,16 +85,32 @@ async def test_cancel_keeps_committed_result_when_redis_fails(service, caplog):
         closed_at=NOW,
         created_at=NOW,
     )
+
+
+async def test_cancel_keeps_committed_result_when_redis_fails(service, cancelled_order, caplog):
+    repo, stock, cache = service.booking_repo, service.stock_lua_repo, service.cache_repo
+    repo.cancel_order_with_status.return_value = cancelled_order, True
     stock.release_atomic.side_effect = ConnectionError
     cache.invalidate.side_effect = ConnectionError
 
     result = await cancel_order(repo, "BK1", stock_lua_repo=stock, cache_repo=cache)
 
     assert result.status == "CANCELLED" and result.closed_at == NOW
-    repo.cancel_order.assert_awaited_once_with("BK1")
+    repo.cancel_order_with_status.assert_awaited_once_with("BK1")
     stock.release_atomic.assert_awaited_once_with("BK1", 8, 42, 2)
     cache.invalidate.assert_awaited_once_with(42)
     assert "库存回补失败" in caplog.text and "缓存失效失败" in caplog.text
+
+
+async def test_cancel_replay_skips_release_and_invalidation(service, cancelled_order):
+    repo, stock, cache = service.booking_repo, service.stock_lua_repo, service.cache_repo
+    repo.cancel_order_with_status.return_value = cancelled_order, False
+
+    result = await cancel_order(repo, "BK1", stock_lua_repo=stock, cache_repo=cache)
+
+    assert result.status == "CANCELLED" and result.closed_at == NOW
+    stock.release_atomic.assert_not_called()
+    cache.invalidate.assert_not_called()
 
 
 async def test_close_isolates_failures_and_invalidates_once_per_session(service, caplog):
@@ -127,12 +147,65 @@ async def test_cleanup_only_deletes_orphans_in_target_session():
     cache.mget.return_value = [
         "BK1|8|42|1", "BK2|9|42|1", "BK3|8|43|1", None, "损坏的值", "BK4|7|42|1"
     ]
-    cache.delete.return_value = 2
+    cache.eval.return_value = 1
 
-    assert await stock.cleanup_orphan_idems(42, {"BK1"}) == 2
+    assert await stock.cleanup_orphan_idems(42, {"BK1"}) == 1
     cache.scan_keys.assert_awaited_once_with("test:booking:idem:*")
     cache.mget.assert_awaited_once_with(keys)
-    cache.delete.assert_awaited_once_with(keys[1], keys[5])
+    cache.eval.assert_awaited_once_with(
+        ANY, 2, keys[1], keys[5], "BK2|9|42|1", "BK4|7|42|1"
+    )
+    cache.delete.assert_not_called()
+
+
+async def test_cleanup_batches_at_most_500_keys_and_sums_deletions():
+    cache = AsyncMock(spec=CacheGateway)
+    keys = [f"test:booking:idem:{i}" for i in range(501)]
+    values = [f"BK{i}|8|42|1" for i in range(501)]
+    cache.scan_keys.return_value = keys
+    cache.mget.return_value = values
+    cache.eval.side_effect = [499, 1]
+
+    assert await StockLuaRepository(cache, prefix="test").cleanup_orphan_idems(42, set()) == 500
+    assert cache.eval.await_args_list == [
+        call(ANY, 500, *keys[:500], *values[:500]),
+        call(ANY, 1, keys[500], values[500]),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("length", "lag", "expected"), [(5, 2, 2), (5, 0, 0), (5, None, 5), (0, None, 0)]
+)
+async def test_stream_stats_uses_target_group_and_falls_back_to_length(length, lag, expected):
+    cache = AsyncMock(spec=CacheGateway)
+    cache.xinfo_groups.return_value = [
+        {"name": "other", "pending": 9, "lag": 9},
+        {"name": "bookings", "pending": 0, "lag": lag},
+    ]
+    cache.xlen.side_effect = [length, 0]
+    stream = BookingStreamRepository(cache, "stream", "dlq", "bookings")
+
+    assert await stream.get_stats() == StreamStats(length, 0, 0, lag=expected)
+    cache.xinfo_groups.assert_awaited_once_with("stream")
+
+
+@pytest.mark.parametrize(
+    ("pending", "lag", "drift"), [(1, 0, True), (0, 2, True), (1, 0, False)]
+)
+async def test_repair_requires_drained_group(service, pending, lag, drift):
+    service.consumer_service.stream_repo.get_stats.return_value = StreamStats(3, pending, 0, lag)
+    stock = service.stock_lua_repo
+    if drift:
+        stock.get_snapshot.return_value = RedisStockSnapshot(42, 5, 2, {8: 2, 9: 1})
+
+    report = await service.reconcile_session(42, repair=True)
+
+    assert report.mysql_ok and not report.ok and not report.repaired
+    assert any(f"pending={pending}" in msg and f"lag={lag}" in msg for msg in report.failures)
+    assert report.orphan_idems_cleaned == 0
+    stock.warm_session.assert_not_awaited()
+    stock.cleanup_orphan_idems.assert_not_awaited()
+    service.cache_repo.invalidate.assert_not_awaited()
 
 
 async def test_detect_drift_then_repair_and_read_back(service):

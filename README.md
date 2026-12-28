@@ -55,7 +55,7 @@ routes -> schemas / services -> repositories -> db
 | **2. Redis 渐进缓存治理 + Lua 原子防超卖** | 4 档可切换演进：空值缓存将 200 次穿透回源降至 `1` 次（`99.5%` 命中）；Singleflight 将 50 并发击穿合并为 `1` 次回源；单条 Lua 脚本经 500 并发抢 50 票实库验收零超卖、10 并发释放仅回补 `1` 次 | [redis-cache-evolution.md](./docs/benchmarks/redis-cache-evolution.md) |
 | **3. 异步削峰、消费幂等与死信队列** | `RESERVE_STOCK_LUA` 原子合并预扣与 `XADD`（失败脚本内回滚）；Consumer 支持重复消息数据库唯一键幂等、`XAUTOCLAIM` 跨 Worker PEL 接管、失败重试与独立死信流 `stream:booking:dlq` | [async-peak-shaving.md](./docs/benchmarks/async-peak-shaving.md) |
 | **4. 双端超时回补与故障注入对账补偿** | 实库验证 3 类故障：短窗口（`2s`/`5s`）超时关单双端回补并重新可售；Redis 预扣未入队少卖检测、修复与孤立 `idem` 清理；Consumer 崩溃 PEL 滞留 + 取消漏回补联合恢复，双端满足 `total_stock == available_stock + paid_qty` | [consistency-reconciliation.md](./docs/benchmarks/consistency-reconciliation.md) |
-| **5. 同环境 V1 vs V2 全链路压测对照** | 单 worker 同进程实测（`50 VUs`，0% 错误率）：读热点 `892.25 → 6,219.68 req/s`（**`6.97x`**，P95 `87.94 → 9.36 ms`，缓存命中 `99.98%`）；抢票接口 `277.11 (201 Created) → 2,205.03 req/s (202 Accepted)`（**`7.96x`**，P95 `246.03 → 57.74 ms`），1,000 单积压 `6.56s` 平滑落库、5s 超时 `4.44s` 全量双端自动回补 | [v1-vs-v2-comparison.md](./docs/benchmarks/v1-vs-v2-comparison.md)（V1 冻结基线见 [v1-baseline.md](./docs/benchmarks/v1-baseline.md)） |
+| **5. 同环境 V1 vs V2 全链路压测对照** | 单 worker 同进程实测（`50 VUs`，0% 错误率）：读热点 `892.25 → 6,219.68 req/s`（**`6.97x`**，P95 `87.94 → 9.36 ms`，缓存命中 `99.98%`）；抢票接口 `277.11 (201 Created) → 2,205.03 req/s (202 Accepted)`（**`7.96x`**，P95 `246.03 → 57.74 ms`），1,000 单积压 `6.56s` 平滑落库。5 秒超时窗口，1,000 笔到期订单批量关单及双端回补耗时 `4.44s` | [v1-vs-v2-comparison.md](./docs/benchmarks/v1-vs-v2-comparison.md)（V1 冻结基线见 [v1-baseline.md](./docs/benchmarks/v1-baseline.md)） |
 
 ---
 
@@ -69,7 +69,7 @@ routes -> schemas / services -> repositories -> db
 | `GET /api/v2/cache/metrics` | V2 缓存命中率、回源次数与 Singleflight 合并统计 |
 | `POST /api/v1/bookings` | V1 同步事务行锁防超卖下单（返回 `201 Created` / 重放 `200 OK`） |
 | `POST /api/v2/bookings` | V2 原子 Lua 预扣入队异步下单（返回 `202 Accepted` / 重放 `200 OK`） |
-| `GET /api/v2/stream/stats` | Redis Streams 队列长度、PEL 待确认数与 DLQ 长度 |
+| `GET /api/v2/stream/stats` | Redis 消息流长度、消费组未投递数（`lag`）、PEL 待确认数与 DLQ 长度 |
 | `GET /api/v1/orders/{order_no}` | 查询单笔订单状态 |
 | `POST /api/v1/orders/{order_no}/pay` | 状态机 CAS 幂等支付确认 |
 | `POST /api/v1/orders/{order_no}/cancel` | 状态机 CAS 取消订单并双端幂等回补库存 |
@@ -92,7 +92,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 
 启动后访问健康检查 `http://127.0.0.1:8000/health` 或 OpenAPI 文档 `http://127.0.0.1:8000/docs`。
 
-### 2. 运行代码检查与全量测试（88 项）
+### 2. 运行代码检查与全量测试
 
 ```bash
 uv run ruff check .
@@ -101,19 +101,32 @@ RUN_DB_TESTS=1 uv run pytest -v
 
 ### 3. 运行异步消费者、对账补偿与压测脚本
 
+在独立压测环境中安装 k6，启动应用前将 `.env` 设为 `ORDER_EXPIRE_SECONDS=5`、`ORDER_SWEEP_ENABLED=false`。压测结束后再启动消费者。两次初始化使用不同的景区编码，分别用输出的 `session_id` 替换 `<V1_SESSION_ID>` 和 `<V2_SESSION_ID>`。重复初始化会清空对应场次的订单和限购记录。
+
 ```bash
-# 种入压测场次并预热库存至 Redis
-uv run python scripts/seed_v1_baseline.py --stock 1000 --limit 1
-uv run python scripts/warmup_redis_stock.py --session-id <SESSION_ID>
+# 初始化独立场次，分别记录场次编号
+uv run python scripts/seed_v1_baseline.py --spot-code SPOT_BENCH_V1 --stock 1000 --limit 1
+uv run python scripts/seed_v1_baseline.py --spot-code SPOT_BENCH_V2 --stock 1000 --limit 1
 
-# 运行 V1 / V2 同口径抢票压测（需安装 k6）
-k6 run -e BASE_URL=http://127.0.0.1:8000 -e PATH_PREFIX=/api/v1 -e SESSION_ID=<SESSION_ID> -e VUS=50 -e ITERATIONS=4000 benchmarks/v1_booking_spike.js
-k6 run -e BASE_URL=http://127.0.0.1:8000 -e PATH_PREFIX=/api/v2 -e SESSION_ID=<SESSION_ID> -e VUS=50 -e ITERATIONS=4000 benchmarks/v1_booking_spike.js
+# 压测 V1 并核验同步落库结果
+k6 run -e BASE_URL=http://127.0.0.1:8000 -e PATH_PREFIX=/api/v1 -e SESSION_ID=<V1_SESSION_ID> -e VUS=50 -e ITERATIONS=4000 benchmarks/v1_booking_spike.js
+uv run python scripts/verify_consistency.py --session-id <V1_SESSION_ID>
 
-# 启动独立异步消费 Worker 排空积压
+# 预热 V2 场次的 Redis 库存和配额，再执行同负载压测
+uv run python scripts/warmup_redis_stock.py --session-id <V2_SESSION_ID>
+k6 run -e BASE_URL=http://127.0.0.1:8000 -e PATH_PREFIX=/api/v2 -e SESSION_ID=<V2_SESSION_ID> -e VUS=50 -e ITERATIONS=4000 benchmarks/v1_booking_spike.js
+
+# 排空积压并核验双端库存
 uv run python scripts/run_booking_consumer.py --consumer-name worker-1 --batch-size 100 --drain
+uv run python scripts/verify_consistency.py --session-id <V2_SESSION_ID> --check-redis
 
-# 执行双端一致性核验与按场次对账补偿
-uv run python scripts/verify_consistency.py --session-id <SESSION_ID> --check-redis
-uv run python scripts/reconcile_stock.py --session-id <SESSION_ID> --drain-stream --close-expired --repair --expect-no-pending
+# 等待订单到期，再触发批量关单与双端回补
+sleep 6
+uv run python scripts/reconcile_stock.py --session-id <V2_SESSION_ID> --close-expired --expect-no-pending
+```
+
+如需修复库存偏差，先暂停该场次写入，再单独执行以下命令。只有消费组的 `pending` 和 `lag` 均为零且 MySQL 校验通过时，才会校准库存和配额、清理孤立幂等键。
+
+```bash
+uv run python scripts/reconcile_stock.py --session-id <V2_SESSION_ID> --drain-stream --repair
 ```

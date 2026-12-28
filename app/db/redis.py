@@ -88,6 +88,12 @@ class RedisManager:
     async def xpending(self, name: str, groupname: str) -> dict:
         return await self.client.xpending(name, groupname)
 
+    async def xinfo_groups(self, name: str) -> list[dict[str, Any]]:
+        try:
+            return await self.client.xinfo_groups(name)
+        except ResponseError:
+            return []
+
     async def xrange(self, name: str, count: int | None = None) -> list:
         return await self.client.xrange(name, count=count)
 

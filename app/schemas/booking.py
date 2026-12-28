@@ -30,6 +30,7 @@ class StreamStatsResponse(BaseModel):
     stream_len: int
     pending_count: int
     dlq_len: int
+    lag: int = 0
 
 
 class OrderResponse(BaseModel):

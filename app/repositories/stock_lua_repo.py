@@ -81,7 +81,7 @@ end
 if redis.call('EXISTS', meta) == 1 then
     local n = tonumber(qty)
     local booked = tonumber(redis.call('HGET', quota, uid) or '0')
-    -- 对账已释放配额时，重试取消不能再次增加余票。
+    -- 配额不足时跳过回补。
     if booked >= n then
         local avail, total = unpack(redis.call('HMGET', meta, 'available_stock', 'total_stock'))
         local delta = math.min(n, tonumber(total) - tonumber(avail))
@@ -109,6 +109,16 @@ return 1
 
 _SNAPSHOT_LUA = """
 return {redis.call('HGETALL', KEYS[1]), redis.call('HGETALL', KEYS[2])}
+"""
+
+_DELETE_IF_MATCH_LUA = """
+local deleted = 0
+for i = 1, #KEYS do
+    if redis.call('GET', KEYS[i]) == ARGV[i] then
+        deleted = deleted + redis.call('DEL', KEYS[i])
+    end
+end
+return deleted
 """
 
 
@@ -196,18 +206,24 @@ class StockLuaRepository:
     async def cleanup_orphan_idems(self, session_id: int, existing_order_nos: set[str]) -> int:
         keys = await self.cache.scan_keys(f"{self.prefix}:booking:idem:*")
         values = await self.cache.mget(keys)
-        orphan_keys = []
+        orphans = []
         for key, value in zip(keys, values, strict=True):
-            parts = value.split("|") if value else []
+            if not value:
+                continue
+            parts = value.split("|")
             if len(parts) != 4 or not all(parts):
                 continue
             order_no, _, sid, _ = parts
             if sid == str(session_id) and order_no not in existing_order_nos:
-                orphan_keys.append(key)
-        if not orphan_keys:
-            return 0
-        deleted = await self.cache.delete(*orphan_keys)
-        return len(orphan_keys) if deleted is None else deleted
+                orphans.append((key, value))
+        deleted = 0
+        for start in range(0, len(orphans), 500):
+            chunk_keys, chunk_vals = zip(*orphans[start : start + 500], strict=True)
+            count = await self.cache.eval(
+                _DELETE_IF_MATCH_LUA, len(chunk_keys), *chunk_keys, *chunk_vals
+            )
+            deleted += int(count)
+        return deleted
 
     async def reserve_atomic(
         self,

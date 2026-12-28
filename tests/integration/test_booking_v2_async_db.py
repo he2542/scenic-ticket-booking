@@ -56,6 +56,7 @@ async def test_v2_async_peak_shaving_backlog_idempotency_and_dlq():
                 assert before_db_count == 0
             stats_before = (await client.get("/api/v2/stream/stats")).json()
             assert stats_before["stream_len"] == 20
+            assert stats_before["pending_count"] == 0 and stats_before["lag"] == 20
             assert stats_before["dlq_len"] == 0
 
         # 2. 启动 Consumer 消化积压并核验 MySQL 与 Redis 双端守恒。

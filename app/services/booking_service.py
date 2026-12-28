@@ -73,11 +73,12 @@ async def cancel_order(
     stock_lua_repo: StockLuaRepository | None = None,
     cache_repo: SessionCacheRepository | None = None,
 ) -> OrderResponse:
-    record = await _require_repo(repo).cancel_order(order_no)
-    if stock_lua_repo is not None:
-        await _release_stock(stock_lua_repo, record)
-    if cache_repo is not None:
-        await invalidate_session_cache(cache_repo, record.session_id)
+    record, changed = await _require_repo(repo).cancel_order_with_status(order_no)
+    if changed:
+        if stock_lua_repo is not None:
+            await _release_stock(stock_lua_repo, record)
+        if cache_repo is not None:
+            await invalidate_session_cache(cache_repo, record.session_id)
     return _order_response(record)
 
 
