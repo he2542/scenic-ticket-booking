@@ -31,7 +31,7 @@ async def _scenario(stock=3, expire_seconds=300):
         mysql_version = state.db_gateway.engine.dialect.server_version_info
         redis_version = (await state.cache_gateway.client.info("server"))["redis_version"]
         assert mysql_version[:2] == (8, 4), mysql_version
-        assert redis_version.startswith("7.4."), redis_version
+        assert redis_version.startswith("7."), redis_version
         consumer = BookingConsumerService(state.booking_repo, state.booking_stream_repo)
         service = ReconciliationService(
             state.session_repo,

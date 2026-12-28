@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-unit:
+    name: 代码规范、架构分层与单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: uv sync --frozen
+      - name: Ruff 静态检查
+        run: uv run ruff check .
+      - name: AST 单向分层守卫与单元测试
+        run: uv run pytest tests/architecture tests/unit -v
+
+  integration:
+    name: MySQL 8.4 + Redis 7.4 集成与故障注入测试
+    runs-on: ubuntu-latest
+    needs: lint-and-unit
+    services:
+      mysql:
+        image: mysql:8.4.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: scenic_ticket
+          MYSQL_USER: ticket_user
+          MYSQL_PASSWORD: ticket_pass
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: mysql+aiomysql://ticket_user:ticket_pass@127.0.0.1:3307/scenic_ticket?charset=utf8mb4
+      REDIS_URL: redis://127.0.0.1:6379/0
+      RUN_DB_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 安装依赖
+        run: uv sync --frozen
+      - name: 执行数据库迁移
+        run: uv run alembic upgrade head
+      - name: 执行全量集成测试与并发/故障注入验证
+        run: uv run pytest -v
