@@ -47,6 +47,10 @@ return {'OK', order, tostring(remaining), spot, price}
 RELEASE_STOCK_LUA = """
 local meta, quota, released = unpack(KEYS)
 local uid, qty, ttl = unpack(ARGV)
+-- 投递失败时仅回补当前订单，避免误删同一请求后续预扣的幂等键。
+if KEYS[4] and redis.call('GET', KEYS[4]) ~= ARGV[4] then
+    return 0
+end
 if not redis.call('SET', released, '1', 'NX', 'EX', ttl) then
     return 0
 end
@@ -59,6 +63,9 @@ if redis.call('EXISTS', meta) == 1 then
     if booked >= n then
         redis.call('HINCRBY', quota, uid, -n)
     end
+end
+if KEYS[4] then
+    redis.call('DEL', KEYS[4])
 end
 return 1
 """
@@ -131,10 +138,14 @@ class StockLuaRepository:
         return f"{self.prefix}:booking:released:{order_no}"
 
     async def warm_session(
-        self, record: TicketSessionRecord, user_quotas: dict[int, int]
+        self, record: TicketSessionRecord, user_quotas: dict[int, int], *,
+        only_if_missing: bool = False,
     ) -> None:
+        script = _WARM_LUA
+        if only_if_missing:
+            script = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end\n" + script
         await self.cache.eval(
-            _WARM_LUA, 2, *self._stock_keys(record.session_id),
+            script, 2, *self._stock_keys(record.session_id),
             record.spot_id, record.price_cents, record.total_stock, record.available_stock,
             record.per_user_limit, record.status,
             _milliseconds(record.sale_start_at), _milliseconds(record.sale_end_at),
@@ -174,11 +185,16 @@ class StockLuaRepository:
         session_id: int,
         quantity: int,
         release_ttl_seconds: int = 86400,
+        *,
+        request_id: str | None = None,
     ) -> bool:
         _validate(order_no, quantity, release_ttl_seconds)
+        keys = [*self._stock_keys(session_id), self._released_key(order_no)]
+        if request_id is not None:
+            keys.append(self._idem_key(request_id))
         return bool(await self.cache.eval(
-            RELEASE_STOCK_LUA, 3, *self._stock_keys(session_id), self._released_key(order_no),
-            user_id, quantity, release_ttl_seconds,
+            RELEASE_STOCK_LUA, len(keys), *keys,
+            user_id, quantity, release_ttl_seconds, f"{order_no}|{user_id}|{session_id}|{quantity}",
         ))
 
     async def get_snapshot(self, session_id: int) -> RedisStockSnapshot | None:
