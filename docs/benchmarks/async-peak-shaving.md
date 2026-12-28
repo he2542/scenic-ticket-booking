@@ -59,6 +59,9 @@
 集成测试 [test_booking_v2_async_db.py](../../tests/integration/test_booking_v2_async_db.py) 已在真实 MySQL 8.4 + Redis 7.4 上验证：
 - **重复消息绝对幂等**：对已落库订单消息重复 `XADD` 投递 `3` 次，Consumer 通过数据库 `UK(request_id)`/`UK(order_no)` 判重与 1062 冲突回滚重查，返回 `deduplicated=3, created=0`，全部 `XACK`，MySQL 库存仅扣 1 次；
 - **失败重试与 DLQ**：投递 `1` 条指向不存在场次的坏消息，经历 `max_retries=3`（`retried=2, dlq=1`）后精准落入 `stream:booking:dlq`（保留原载荷、`origin_entry_id`、`attempt=2`、`error`、`failed_at`）并 `XACK` 原流，不阻塞主消费流（`pending_count=0`）。
+- **原子预扣入队与失败回滚**：`RESERVE_STOCK_LUA` 将 `XADD` 并入同一脚本原子执行，省去一次 Redis RTT 并消除“预扣完成至入队完成”窗口期并发重试读到未入队单号的竞态；当 `XADD` 返回 Redis 错误时，脚本通过 `redis.pcall` 在退出前恢复 `available_stock`、`quota` 与 `idem` 键（集成测试 `test_v2_failed_xadd_allows_same_request_retry` 已实库验证）。
+- **跨 Worker PEL 故障接管**：Consumer 按 `0`（本消费者未确认）→ `XAUTOCLAIM`（接管其他已停机/超时消费者的 PEL，默认 `BOOKING_STREAM_CLAIM_IDLE_MS=30000`）→ `>`（新消息）顺序拉取，已由 `test_v2_cross_worker_xautoclaim_takeover` 实库验证跨进程故障接管与库存守恒；同时移除 `persist_async_order` 读取 `per_user_limit` 的多余 `FOR UPDATE`，缩短 MySQL 行锁持有时间。
+- **全量回归与复验**：加固后 `uv run ruff check .` 与 `RUN_DB_TESTS=1 uv run pytest -v` **75 项测试全部通过**；同口径 50 VUs × 4,000 用户抢 1,000 张票复验结果 `booking_accepted_202=1000`、`booking_out_of_stock_409=3000`、`error_rate=0`，单进程排空 1,000 单并经 `verify_consistency.py` 核验 `user_quota_mismatch_count=0`、`ok=true`。
 
 ---
 

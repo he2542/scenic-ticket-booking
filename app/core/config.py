@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     booking_stream_key: str = "stream:booking:orders"
     booking_dlq_stream_key: str = "stream:booking:dlq"
     booking_stream_group: str = "booking-workers"
+    booking_stream_claim_idle_ms: int = Field(default=30000, ge=0)
     booking_stream_max_retries: int = Field(default=3, ge=1)
     booking_consumer_batch_size: int = Field(default=50, ge=1)
     session_cache_mode: Literal["cache_aside", "null_cache", "singleflight", "local_hot"] = (

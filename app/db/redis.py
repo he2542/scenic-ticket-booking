@@ -65,6 +65,15 @@ class RedisManager:
             return [(key, batch) for key, batches in rows.items() for batch in batches]
         return rows or []
 
+    async def xautoclaim(
+        self, name: str, groupname: str, consumername: str, min_idle_time: int,
+        start_id: str = "0-0", count: int = 50,
+    ) -> list[tuple[str, dict[str, str] | None]]:
+        result = await self.client.xautoclaim(
+            name, groupname, consumername, min_idle_time, start_id=start_id, count=count
+        )
+        return result[1]
+
     async def xack(self, name: str, groupname: str, *ids: str) -> int:
         return await self.client.xack(name, groupname, *ids)
 

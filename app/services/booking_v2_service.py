@@ -8,7 +8,7 @@ from weakref import WeakValueDictionary
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
-from app.repositories.booking_stream_repo import BookingStreamMessage, BookingStreamRepository
+from app.repositories.booking_stream_repo import BookingStreamRepository
 from app.repositories.session_cache_repo import SessionCacheRepository
 from app.repositories.session_repo import SessionRepository
 from app.repositories.stock_lua_repo import StockLuaRepository
@@ -60,44 +60,34 @@ class BookingV2Service:
         params = payload.model_dump()
 
         async def reserve():
+            now_ms = time_ns() // 1_000_000
+            now = datetime.fromtimestamp(now_ms / 1000, UTC).replace(tzinfo=None)
             return await self.stock_lua_repo.reserve_atomic(
                 **params,
                 order_no=order_no,
-                now_ms=time_ns() // 1_000_000,
+                now_ms=now_ms,
                 idem_ttl_seconds=self.settings.booking_idem_ttl_seconds,
+                stream_key=self.stream_repo.stream_key,
+                created_at=now,
+                expire_at=now + timedelta(seconds=self.settings.order_expire_seconds),
             )
 
-        result = await reserve()
-        if result.code == "NOT_WARMED":
-            await self.warm_if_absent(payload.session_id)
+        try:
             result = await reserve()
+            if result.code == "NOT_WARMED":
+                await self.warm_if_absent(payload.session_id)
+                result = await reserve()
+        except AppError:
+            raise
+        except Exception as exc:
+            raise AppError(503, "QUEUE_UNAVAILABLE", "下单服务暂不可用") from exc
+
         if result.code == "REPLAY":
             return BookingAcceptedResponse(order_no=result.order_no, **params), False
         if result.code in _ERRORS:
             raise AppError(409, result.code, _ERRORS[result.code])
         if result.code != "OK":
             raise AppError(503, "STOCK_UNAVAILABLE", "库存服务暂不可用")
-
-        try:
-            if result.spot_id is None or result.price_cents is None:
-                raise ValueError("预扣结果缺少景区或票价")
-            now = datetime.now(UTC).replace(tzinfo=None)
-            now = now.replace(microsecond=now.microsecond // 1000 * 1000)
-            message = BookingStreamMessage(
-                **params,
-                order_no=order_no,
-                spot_id=result.spot_id,
-                amount_cents=result.price_cents * payload.quantity,
-                created_at=now,
-                expire_at=now + timedelta(seconds=self.settings.order_expire_seconds),
-            )
-            await self.stream_repo.publish(message)
-        except Exception as exc:
-            try:
-                await self.stock_lua_repo.release_atomic(order_no=order_no, **params)
-            except Exception:
-                logger.exception("投递失败后回补异常，订单号 %s", order_no)
-            raise AppError(503, "QUEUE_UNAVAILABLE", "下单队列暂不可用") from exc
 
         if self.cache_repo is not None:
             try:
