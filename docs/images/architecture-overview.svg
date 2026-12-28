@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-label="景区限量票务高并发后端架构图">
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="softShadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#0284C7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#7C3AED" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <style>
+    .main-title { font: 700 32px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #0F172A; letter-spacing: 0.5px; }
+    .sub-title { font: 400 15px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #64748B; }
+    .lane-pill-blue { font: 700 14px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; fill: #0369A1; }
+    .lane-pill-green { font: 700 14px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; fill: #047857; }
+    .node-title { font: 700 15px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #1E293B; }
+    .node-title-blue { font: 700 15px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #0369A1; }
+    .node-title-amber { font: 700 18px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #B45309; }
+    .node-sub { font: 500 11.5px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #64748B; }
+    .node-sub-amber { font: 500 12.5px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #B45309; }
+    .badge-202 { font: 600 12px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; fill: #047857; }
+    .reconcile-title { font: 700 16px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; fill: #5B21B6; }
+    .reconcile-pill { font: 600 13px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; fill: #6D28D9; }
+  </style>
+
+  <!-- 纯白圆角画布背景 -->
+  <rect x="0" y="0" width="1200" height="640" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- 顶部主副标题 -->
+  <text x="600" y="62" text-anchor="middle" class="main-title">景区限量票务高并发后端架构</text>
+  <text x="600" y="92" text-anchor="middle" class="sub-title">模块化单体 · 渐进式缓存治理 · 原子 Lua 异步削峰 · 双端对账补偿</text>
+
+  <!-- ========== 第 1 列：用户 / k6 压测 ========== -->
+  <g transform="translate(36, 266)" filter="url(#cardShadow)">
+    <rect width="142" height="122" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+    <!-- 图标：双用户 + 上升折线 -->
+    <g transform="translate(50, 22)" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="14" cy="10" r="5"/>
+      <path d="M 4 27 C 4 21 9 18 14 18 C 19 18 24 21 24 27"/>
+      <path d="M 27 8 L 35 8 L 30 16 L 37 16 L 26 28 L 29 19 L 23 19 Z" fill="#E2E8F0" stroke="#475569" stroke-width="1.6"/>
+    </g>
+    <text x="71" y="80" text-anchor="middle" class="node-title">用户 / k6 压测</text>
+    <text x="71" y="101" text-anchor="middle" class="node-sub">并发请求入口</text>
+  </g>
+
+  <!-- 箭头：用户 -> FastAPI -->
+  <path d="M 178 327 L 218 327" fill="none" stroke="#64748B" stroke-width="2" marker-end="url(#arrowSlate)"/>
+
+  <!-- ========== 第 2 列：FastAPI 异步网关 ========== -->
+  <g transform="translate(224, 266)" filter="url(#cardShadow)">
+    <rect width="150" height="122" rx="14" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+    <!-- 图标：异步路由分支 -->
+    <g transform="translate(56, 22)" fill="none" stroke="#0284C7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="6" cy="16" r="3.5" fill="#DBEAFE"/>
+      <circle cx="30" cy="6" r="3.5" fill="#DBEAFE"/>
+      <circle cx="30" cy="16" r="3.5" fill="#DBEAFE"/>
+      <circle cx="30" cy="26" r="3.5" fill="#DBEAFE"/>
+      <path d="M 9.5 16 L 17 16 L 21 6 L 26.5 6"/>
+      <path d="M 17 16 L 26.5 16"/>
+      <path d="M 17 16 L 21 26 L 26.5 26"/>
+    </g>
+    <text x="75" y="80" text-anchor="middle" class="node-title-blue">FastAPI 异步网关</text>
+    <text x="75" y="101" text-anchor="middle" class="node-sub">RESTful OpenAPI</text>
+  </g>
+
+  <!-- 分流连线：FastAPI -> 读路径 / 写路径 -->
+  <path d="M 374 316 C 398 316 392 246 418 246 L 424 246" fill="none" stroke="#0284C7" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <path d="M 374 338 C 398 338 392 430 418 430 L 424 430" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+
+  <!-- ========== 第 3 列上半：读路径泳道 ========== -->
+  <g transform="translate(412, 140)" filter="url(#softShadow)">
+    <rect width="552" height="176" rx="16" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1.5"/>
+    <!-- 泳道胶囊标题 -->
+    <rect x="18" y="14" width="166" height="28" rx="14" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1"/>
+    <text x="101" y="33" text-anchor="middle" class="lane-pill-blue">读路径 · 6,220 RPS</text>
+
+    <!-- 读节点 1：L1 本地热缓存 -->
+    <g transform="translate(18, 56)" filter="url(#cardShadow)">
+      <rect width="154" height="100" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+      <!-- 图标：本地内存盘 -->
+      <g transform="translate(65, 13)" fill="none" stroke="#0284C7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="13" width="22" height="10" rx="2.5"/>
+        <path d="M 5 13 L 8 5 L 18 5 L 21 13"/>
+        <circle cx="19" cy="18" r="1.2" fill="#0284C7"/>
+      </g>
+      <text x="77" y="61" text-anchor="middle" class="node-title">L1 本地热缓存</text>
+      <text x="77" y="81" text-anchor="middle" class="node-sub">1s 短 TTL · LRU</text>
+    </g>
+
+    <path d="M 172 106 L 195 106" fill="none" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+
+    <!-- 读节点 2：L2 Redis 7.4 -->
+    <g transform="translate(200, 56)" filter="url(#cardShadow)">
+      <rect width="154" height="100" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+      <!-- 图标：多层缓存堆叠 -->
+      <g transform="translate(65, 12)" fill="none" stroke="#0284C7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="13,3 24,8.5 13,14 2,8.5" fill="#E0F2FE"/>
+        <polyline points="2,14 13,19.5 24,14"/>
+        <polyline points="2,19.5 13,25 24,19.5"/>
+      </g>
+      <text x="77" y="61" text-anchor="middle" class="node-title">L2 Redis 7.4</text>
+      <text x="77" y="81" text-anchor="middle" class="node-sub">抖动 TTL + 空值缓存</text>
+    </g>
+
+    <path d="M 354 106 L 377 106" fill="none" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+
+    <!-- 读节点 3：Singleflight 合并 -->
+    <g transform="translate(382, 56)" filter="url(#cardShadow)">
+      <rect width="152" height="100" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.2"/>
+      <!-- 图标：并发合并 -->
+      <g transform="translate(64, 13)" fill="none" stroke="#0284C7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M 2 6 L 9 6 C 14 6 14 14 22 14"/>
+        <path d="M 2 22 L 9 22 C 14 22 14 14 22 14"/>
+        <polyline points="18,10 23,14 18,18"/>
+      </g>
+      <text x="76" y="61" text-anchor="middle" class="node-title">Singleflight 合并</text>
+      <text x="76" y="81" text-anchor="middle" class="node-sub">防热点击穿回源</text>
+    </g>
+  </g>
+
+  <!-- ========== 第 3 列下半：写路径泳道 ========== -->
+  <g transform="translate(412, 336)" filter="url(#softShadow)">
+    <rect width="552" height="176" rx="16" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+    <!-- 泳道胶囊标题 -->
+    <rect x="18" y="14" width="166" height="28" rx="14" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1"/>
+    <text x="101" y="33" text-anchor="middle" class="lane-pill-green">写路径 · 2,205 RPS</text>
+
+    <!-- 写节点 1：Redis Lua 原子脚本 -->
+    <g transform="translate(18, 56)" filter="url(#cardShadow)">
+      <rect width="154" height="100" rx="12" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+      <!-- 图标：脚本代码框 -->
+      <g transform="translate(65, 13)" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="22" height="18" rx="3"/>
+        <polyline points="8,11 5.5,13.5 8,16"/>
+        <polyline points="18,11 20.5,13.5 18,16"/>
+        <line x1="14.5" y1="9.5" x2="11.5" y2="17.5"/>
+      </g>
+      <text x="77" y="61" text-anchor="middle" class="node-title">Redis Lua 原子脚本</text>
+      <text x="77" y="81" text-anchor="middle" class="node-sub">预扣 · 限购 · 幂等 · XADD</text>
+    </g>
+
+    <path d="M 172 106 L 195 106" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+    <!-- 写节点 2：Redis Streams -->
+    <g transform="translate(200, 56)" filter="url(#cardShadow)">
+      <rect width="154" height="100" rx="12" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+      <!-- 图标：消息流队列 -->
+      <g transform="translate(65, 13)" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="3" y1="7" x2="21" y2="7"/>
+        <polyline points="18,4 22,7 18,10"/>
+        <line x1="3" y1="14" x2="21" y2="14"/>
+        <polyline points="18,11 22,14 18,17"/>
+        <line x1="3" y1="21" x2="17" y2="21"/>
+        <polyline points="14,18 18,21 14,24"/>
+      </g>
+      <text x="77" y="61" text-anchor="middle" class="node-title">Redis Streams</text>
+      <text x="77" y="81" text-anchor="middle" class="node-sub">PEL · XAUTOCLAIM · DLQ</text>
+    </g>
+
+    <path d="M 354 106 L 377 106" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+
+    <!-- 写节点 3：异步落库 Worker -->
+    <g transform="translate(382, 56)" filter="url(#cardShadow)">
+      <rect width="152" height="100" rx="12" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+      <!-- 图标：Worker 齿轮 -->
+      <g transform="translate(64, 13)" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="13" cy="13" r="4.2"/>
+        <path d="M 13 3.5 L 13 6 M 13 20 L 13 22.5 M 3.5 13 L 6 13 M 20 13 L 22.5 13 M 6.3 6.3 L 8 8 M 18 18 L 19.7 19.7 M 19.7 6.3 L 18 8 M 8 18 L 6.3 19.7"/>
+      </g>
+      <text x="76" y="61" text-anchor="middle" class="node-title">异步落库 Worker</text>
+      <text x="76" y="81" text-anchor="middle" class="node-sub">唯一键幂等写库</text>
+    </g>
+  </g>
+
+  <!-- 202 异步受理返回线（Lua -> FastAPI） -->
+  <path d="M 430 468 L 315 468 C 304 468 299 462 299 452 L 299 394" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+  <rect x="307" y="454" width="96" height="26" rx="13" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+  <text x="355" y="471" text-anchor="middle" class="badge-202">202 异步受理</text>
+
+  <!-- 连线：读/写路径 -> MySQL 8.4 -->
+  <path d="M 946 246 L 994 246" fill="none" stroke="#0284C7" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <path d="M 946 442 L 994 442" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+
+  <!-- ========== 第 4 列：MySQL 8.4 ========== -->
+  <g transform="translate(1000, 140)" filter="url(#cardShadow)">
+    <rect width="164" height="372" rx="16" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.6"/>
+    <!-- 图标：数据库圆柱 -->
+    <g transform="translate(61, 126)" fill="none" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="21" cy="8" rx="18" ry="6.5" fill="#FEF3C7"/>
+      <path d="M 3 8 L 3 34 C 3 37.6 11 40.5 21 40.5 C 31 40.5 39 37.6 39 34 L 39 8"/>
+      <path d="M 3 17 C 3 20.6 11 23.5 21 23.5 C 31 23.5 39 20.6 39 17"/>
+      <path d="M 3 25.5 C 3 29.1 11 32 21 32 C 31 32 39 29.1 39 25.5"/>
+    </g>
+    <text x="82" y="204" text-anchor="middle" class="node-title-amber">MySQL 8.4</text>
+    <text x="82" y="228" text-anchor="middle" class="node-sub-amber">最终真相源 · InnoDB</text>
+    <rect x="15" y="246" width="134" height="26" rx="13" fill="#FEF3C7" stroke="#FCD34D" stroke-width="1"/>
+    <text x="82" y="263" text-anchor="middle" class="node-sub-amber">百万行联合覆盖索引</text>
+  </g>
+
+  <!-- ========== 底部横条：双端超时回补与对账补偿 ========== -->
+  <path d="M 688 518 L 688 548" fill="none" stroke="#7C3AED" stroke-width="2" marker-start="url(#arrowPurple)" marker-end="url(#arrowPurple)"/>
+  <path d="M 1082 518 L 1082 548" fill="none" stroke="#7C3AED" stroke-width="2" marker-start="url(#arrowPurple)" marker-end="url(#arrowPurple)"/>
+
+  <g transform="translate(412, 554)" filter="url(#softShadow)">
+    <rect width="752" height="54" rx="14" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.5"/>
+    <text x="275" y="33" text-anchor="middle" class="reconcile-title">双端超时回补与对账补偿服务</text>
+    <rect x="424" y="13" width="218" height="28" rx="14" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1"/>
+    <text x="533" y="32" text-anchor="middle" class="reconcile-pill">总库存 == 余票 + 已支付</text>
+  </g>
+</svg>

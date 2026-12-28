@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" role="img" aria-label="同环境性能压测与调优对比图">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <linearGradient id="blueBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="greenBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="amberBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D97706"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <style>
+    .title { font: 700 18px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #0F172A; }
+    .subtitle { font: 400 12px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #64748B; }
+    .card-title { font: 700 14px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #1E293B; }
+    .label { font: 600 12px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #475569; }
+    .val { font: 700 13px 'Segoe UI', 'Microsoft YaHei', monospace, sans-serif; fill: #0F172A; }
+    .val-muted { font: 600 12px 'Segoe UI', 'Microsoft YaHei', monospace, sans-serif; fill: #64748B; }
+    .badge-text { font: 700 12px 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif; fill: #FFFFFF; }
+    .foot { font: 500 11.5px 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif; fill: #64748B; }
+  </style>
+
+  <!-- 画布背景 -->
+  <rect x="0" y="0" width="960" height="320" rx="16" fill="url(#bgGrad)" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- 顶部标题 -->
+  <text x="32" y="38" class="title">同环境性能压测与调优对比（MySQL 8.4 + Redis 7.4 + k6）</text>
+  <text x="32" y="58" class="subtitle">单 worker uvicorn 同进程可复现对照 · 系统错误率 0% · 严格区分 201 同步落单与 202 异步受理</text>
+
+  <!-- 卡片 1：MySQL 百万级调优 -->
+  <g transform="translate(28, 78)" filter="url(#cardShadow)">
+    <rect width="290" height="214" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="0" y="0" width="290" height="4" rx="2" fill="url(#amberBar)"/>
+    <text x="18" y="30" class="card-title">1. MySQL 百万行深分页</text>
+    <rect x="200" y="13" width="74" height="22" rx="11" fill="#D97706"/>
+    <text x="237" y="28" text-anchor="middle" class="badge-text">P95 97.5x</text>
+
+    <text x="18" y="64" class="label">优化前（OFFSET 40,000）</text>
+    <rect x="18" y="72" width="254" height="14" rx="7" fill="#F1F5F9"/>
+    <rect x="18" y="72" width="246" height="14" rx="7" fill="#CBD5E1"/>
+    <text x="272" y="64" text-anchor="end" class="val-muted">104.25 ms</text>
+
+    <text x="18" y="114" class="label">优化后（联合索引 + 游标分页）</text>
+    <rect x="18" y="122" width="254" height="14" rx="7" fill="#FEF3C7"/>
+    <rect x="18" y="122" width="10" height="14" rx="5" fill="url(#amberBar)"/>
+    <text x="272" y="114" text-anchor="end" class="val">1.07 ms</text>
+
+    <line x1="18" y1="158" x2="272" y2="158" stroke="#F1F5F9" stroke-width="1"/>
+    <text x="18" y="178" class="foot">P50 延迟：91.64 ms → 0.63 ms（144.8x）</text>
+    <text x="18" y="196" class="foot">扫描行数：40,119 → 20｜COUNT 提速 23.4x</text>
+  </g>
+
+  <!-- 卡片 2：余票读热点 V1 vs V2 -->
+  <g transform="translate(335, 78)" filter="url(#cardShadow)">
+    <rect width="290" height="214" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="0" y="0" width="290" height="4" rx="2" fill="url(#blueBar)"/>
+    <text x="18" y="30" class="card-title">2. 余票热点读（50 并发）</text>
+    <rect x="200" y="13" width="74" height="22" rx="11" fill="#0284C7"/>
+    <text x="237" y="28" text-anchor="middle" class="badge-text">吞吐 6.97x</text>
+
+    <text x="18" y="64" class="label">V1 直查 MySQL</text>
+    <rect x="18" y="72" width="254" height="14" rx="7" fill="#F1F5F9"/>
+    <rect x="18" y="72" width="36" height="14" rx="7" fill="#CBD5E1"/>
+    <text x="272" y="64" text-anchor="end" class="val-muted">892 req/s</text>
+
+    <text x="18" y="114" class="label">V2 本地热键 + Redis + 合并回源</text>
+    <rect x="18" y="122" width="254" height="14" rx="7" fill="#E0F2FE"/>
+    <rect x="18" y="122" width="248" height="14" rx="7" fill="url(#blueBar)"/>
+    <text x="272" y="114" text-anchor="end" class="val">6,220 req/s</text>
+
+    <line x1="18" y1="158" x2="272" y2="158" stroke="#F1F5F9" stroke-width="1"/>
+    <text x="18" y="178" class="foot">P95 延迟：87.94 ms → 9.36 ms（-89.4%）</text>
+    <text x="18" y="196" class="foot">总缓存命中率：99.98%（仅回源 1 次）</text>
+  </g>
+
+  <!-- 卡片 3：限量票抢占 V1 vs V2 -->
+  <g transform="translate(642, 78)" filter="url(#cardShadow)">
+    <rect width="290" height="214" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+    <rect x="0" y="0" width="290" height="4" rx="2" fill="url(#greenBar)"/>
+    <text x="18" y="30" class="card-title">3. 限量票抢占（4000 抢 1000）</text>
+    <rect x="200" y="13" width="74" height="22" rx="11" fill="#059669"/>
+    <text x="237" y="28" text-anchor="middle" class="badge-text">吞吐 7.96x</text>
+
+    <text x="18" y="64" class="label">V1 同步 MySQL 行锁（201 落单）</text>
+    <rect x="18" y="72" width="254" height="14" rx="7" fill="#F1F5F9"/>
+    <rect x="18" y="72" width="32" height="14" rx="7" fill="#CBD5E1"/>
+    <text x="272" y="64" text-anchor="end" class="val-muted">277 req/s</text>
+
+    <text x="18" y="114" class="label">V2 原子 Lua + 异步削峰（202）</text>
+    <rect x="18" y="122" width="254" height="14" rx="7" fill="#D1FAE5"/>
+    <rect x="18" y="122" width="248" height="14" rx="7" fill="url(#greenBar)"/>
+    <text x="272" y="114" text-anchor="end" class="val">2,205 req/s</text>
+
+    <line x1="18" y1="158" x2="272" y2="158" stroke="#F1F5F9" stroke-width="1"/>
+    <text x="18" y="178" class="foot">P95 延迟：246.03 ms → 57.74 ms（-76.5%）</text>
+    <text x="18" y="196" class="foot">1000 单排空：6.56s｜5s 超时回补：4.44s</text>
+  </g>
+</svg>
