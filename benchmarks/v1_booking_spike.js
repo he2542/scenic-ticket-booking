@@ -3,6 +3,7 @@ import http from 'k6/http';
 import { Counter } from 'k6/metrics';
 
 const baseUrl = __ENV.BASE_URL || 'http://127.0.0.1:8000';
+const pathPrefix = __ENV.PATH_PREFIX || '/api/v1';
 const sessionId = Number(__ENV.SESSION_ID || 1);
 const offset = Number(__ENV.USER_OFFSET || 100000);
 const created = new Counter('booking_created_201');
@@ -46,7 +47,7 @@ export default function (runTag) {
     session_id: sessionId,
     quantity: 1,
   });
-  const res = http.post(`${baseUrl}/api/v1/bookings`, body, {
+  const res = http.post(`${baseUrl}${pathPrefix}/bookings`, body, {
     headers: { 'Content-Type': 'application/json' },
   });
 

@@ -17,6 +17,21 @@ class BookingCreateRequest(BaseModel):
         return value
 
 
+class BookingAcceptedResponse(BaseModel):
+    order_no: str
+    request_id: str
+    user_id: int
+    session_id: int
+    quantity: int
+    status: str = "QUEUED"
+
+
+class StreamStatsResponse(BaseModel):
+    stream_len: int
+    pending_count: int
+    dlq_len: int
+
+
 class OrderResponse(BaseModel):
     order_no: str
     request_id: str
